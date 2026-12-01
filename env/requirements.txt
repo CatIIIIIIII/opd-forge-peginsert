@@ -1,0 +1,65 @@
+# Exact pinned Python 3.11 runtime dependencies for Forge PegInsert + ForceVLA (PyTorch).
+# Reference runtime: Ubuntu 22.04 LTS (x86_64), Python 3.11.9, Isaac Sim 5.1.0, IsaacLab 2.3.2.
+#
+# Install PyTorch CUDA 12.6 wheels FIRST, then install this file:
+#   uv pip install --python "$VENV_PYTHON" \
+#     --index-url https://download.pytorch.org/whl/cu126 \
+#     'torch==2.7.1+cu126' 'torchvision==0.22.1+cu126'
+#   uv pip install --python "$VENV_PYTHON" -r requirements.txt
+#
+# Full 264-package snapshot of the reference environment: verified/pip_freeze_reference.txt
+# Note: After installing transformers==4.53.2, run scripts/apply_patches.sh to apply
+#       model_src/openpi/models_pytorch/transformers_replace/ to transformers.
+
+# --- PyTorch & Transformer Runtime ---
+transformers==4.53.2
+tokenizers==0.21.1
+huggingface-hub==0.32.3
+safetensors==0.5.3
+accelerate==1.15.0
+einops==0.8.1
+sentencepiece==0.2.0
+
+# --- OpenPI Config, Transforms, and CPU-JAX Type Dependencies ---
+numpy==1.26.4
+scipy==1.15.3
+jax==0.5.3
+jaxlib==0.5.3
+flax==0.10.2
+optax==0.2.4
+orbax-checkpoint==0.11.13
+chex==0.1.90
+equinox==0.12.2
+augmax==0.4.1
+beartype==0.19.0
+jaxtyping==0.2.36
+dm-tree==0.1.9
+ml-dtypes==0.4.1
+ml_collections==1.0.0
+tensorstore==0.1.74
+treescope==0.1.9
+etils==1.12.2
+tyro==0.9.22
+pydantic==2.11.5
+numpydantic==1.6.9
+typing_extensions==4.13.2
+filelock==3.18.0
+fsspec==2025.3.0
+gcsfs==2025.3.0
+tqdm==4.67.1
+tqdm-loggable==0.2
+rich==14.0.0
+polars==1.30.0
+flatbuffers==25.2.10
+
+# --- IsaacLab / Gym / Media Utilities ---
+gymnasium==0.29.1
+hydra-core==1.3.2
+omegaconf==2.3.0
+PyYAML==6.0.2
+pillow==11.2.1
+opencv-python-headless==4.11.0.86
+imageio==2.37.0
+imageio-ffmpeg==0.6.0
+PyOpenGL==3.1.9
+psutil==7.0.0

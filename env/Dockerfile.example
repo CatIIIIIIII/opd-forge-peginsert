@@ -1,0 +1,61 @@
+# Reproducible Ubuntu 22.04 + Python 3.11.9 runtime container for Forge PegInsert + ForceVLA.
+# Mount standalone Isaac Sim 5.1.0 at /isaac-sim and patched IsaacLab 2.3.2 at /workspace/IsaacLab.
+#
+# Build example (from the env/ directory):
+#   docker build -f Dockerfile.example -t forcevla-forge-env:latest .
+#
+# Run example:
+#   docker run --gpus all -it --rm --shm-size=16g \
+#     -v /path/to/isaac-sim-5.1.0:/isaac-sim \
+#     -v /path/to/IsaacLab:/workspace/IsaacLab \
+#     -v /path/to/openpi_assets:/openpi_assets \
+#     -v /path/to/checkpoints:/checkpoints \
+#     -v "$(pwd)":/env \
+#     forcevla-forge-env:latest bash
+
+FROM ubuntu:22.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    JAX_PLATFORMS=cpu \
+    OMNI_KIT_ALLOW_ROOT=1 \
+    VIRTUAL_ENV=/.venv \
+    PATH="/.venv/bin:/root/.local/bin:${PATH}"
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    git \
+    build-essential \
+    libglu1-mesa \
+    libice6 \
+    libopengl0 \
+    libsm6 \
+    libxt6 \
+    libvulkan1 \
+    libgl1 \
+    libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install uv and create a Python 3.11.9 virtual environment.
+RUN curl -LsSf https://astral.sh/uv/install.sh | sh && \
+    uv venv --python 3.11.9 /.venv
+
+COPY requirements.txt /tmp/requirements.txt
+COPY model_src/openpi/models_pytorch/transformers_replace /tmp/transformers_replace
+
+# Install PyTorch CUDA 12.6 first, then the pinned runtime stack.
+RUN uv pip install --python /.venv/bin/python \
+      --index-url https://download.pytorch.org/whl/cu126 \
+      'torch==2.7.1+cu126' 'torchvision==0.22.1+cu126' && \
+    uv pip install --python /.venv/bin/python -r /tmp/requirements.txt && \
+    uv pip install --python /.venv/bin/python modelscope
+
+# Apply the OpenPI transformers==4.53.2 modeling replacement.
+RUN /.venv/bin/python -c "\
+import pathlib, shutil, transformers; \
+dst = pathlib.Path(transformers.__file__).parent; \
+src = pathlib.Path('/tmp/transformers_replace'); \
+[shutil.copy2(p, dst / p.relative_to(src)) for p in src.rglob('*.py') if p.name != 'check.py']" && \
+    rm -rf /tmp/requirements.txt /tmp/transformers_replace
+
+WORKDIR /env

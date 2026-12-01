@@ -1,0 +1,45 @@
+Algorithm: Paired-Depth Pruning with On-Policy Flow-Velocity Distillation (OPD)
+
+Input:
+  Teacher policy v_T          // L-layer paired VLM + Flow-Matching action expert (frozen)
+  Kept layer indices K        // sorted subset of {0, ..., L-1}, |K| < L
+  Environment E               // interactive control environment
+  Valid action dimension d_act
+  Rounds R, rollout budget N, updates per round U, denoise steps K_step, action horizon H
+
+1. Paired Layer Pruning:
+   Construct student v_S from v_T by keeping the identical layer subset K in both
+   the VLM backbone and the paired action expert (re-indexed to 0, ..., |K|-1),
+   while keeping the vision encoder intact.
+   Freeze vision encoder and token embeddings; initialize optimizer Opt for v_S.
+
+2. Iterative On-Policy Distillation:
+   for round r = 1 to R do
+     // (a) Student On-Policy Rollout & Balanced Flow-State Capture
+     D_r <- empty buffer
+     query_id <- 0
+     for episode = 1 to N do
+       o <- E.reset()
+       while not done do
+         x <- Normal(0, I)
+         k_sel <- query_id mod K_step                 // uniformly cover all denoise timesteps
+         for k = 0 to K_step - 1 do
+           t <- 1 - k / K_step
+           u <- v_S(o, x, t)
+           if k == k_sel then
+             D_r.append((o, x, t))                    // store student-visited (o, x_t, t)
+           x <- x - (1 / K_step) * u                  // Euler ODE step
+         execute first H steps of x in E, update o
+         query_id <- query_id + 1
+
+     // (b) Frozen Teacher Velocity Labeling (in-place on student states)
+     for each (o, x, t) in D_r do
+       v_target <- StopGrad(v_T(o, x, t))             // no reward, no offline demos required
+
+     // (c) Flow-Velocity Matching Update
+     for step = 1 to U do
+       Sample minibatch B = {(o, x, t, v_target)} from D_r
+       L <- Mean_{(o, x, t, v_target) in B} || v_S(o, x, t)[:d_act] - v_target[:d_act] ||_2^2
+       Update trainable parameters of v_S via Opt (with gradient clipping)
+
+return distilled pruned student v_S
