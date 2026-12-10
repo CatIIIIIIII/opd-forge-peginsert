@@ -2,10 +2,11 @@
 
 Loads either:
   - the full 18-layer teacher checkpoint (standard ForceVLA PyTorch layout), or
-  - a paired-depth reduced checkpoint carrying a `pruning_manifest.json` file.
+  - a pruned checkpoint carrying a `pruning_manifest.json` file.
 """
 
 import dataclasses
+import functools
 import json
 import os
 import pathlib
@@ -20,6 +21,7 @@ import numpy as np
 import safetensors.torch
 import torch
 import tree
+from flow_sampling import euler_sample
 from openpi_client import base_policy as _base_policy
 
 import openpi.models.model as _model
@@ -30,7 +32,7 @@ import openpi.shared.normalize as _normalize
 import openpi.transforms as transforms
 from openpi.models_pytorch.pi0_force_concat_pytorch import Pi0ForceConcatPytorch
 from openpi.models_pytorch.pi0_force_pytorch import Pi0ForcePytorch, make_pytorch_config
-from openpi.models_pytorch.pi0_pytorch import make_att_2d_masks
+from openpi.models_pytorch.pi0_pytorch import make_att_2d_masks, validate_kv_map
 
 
 def to_torch_observation(data: dict, device: str) -> _model.Observation:
@@ -66,9 +68,8 @@ def to_torch_observation(data: dict, device: str) -> _model.Observation:
         )
 
 
-def sample_actions_with_noise(model, device, observation, noise, num_steps: int) -> torch.Tensor:
-    """Euler ODE flow-matching sampler with an explicit initial noise tensor x_T."""
-    bsize = observation.state.shape[0]
+def prepare_velocity(model, observation):
+    """Share the same observation prefix, KV cache and force contribution across Euler steps."""
     images, img_masks, lang_tokens, lang_masks, state = model._preprocess_observation(observation, train=False)
     prefix_embs, prefix_pad_masks, prefix_att_masks = model.embed_prefix(images, img_masks, lang_tokens, lang_masks)
     prefix_att_2d_masks = make_att_2d_masks(prefix_pad_masks, prefix_att_masks)
@@ -87,63 +88,68 @@ def sample_actions_with_noise(model, device, observation, noise, num_steps: int)
     limoe_out = model.limoe(model._fuse_force(prefix_out.to(torch.float32), force_tokens))
     limoe_contrib = limoe_out[:, -model.config.action_horizon :].to(torch.float32)
 
-    dt = torch.tensor(-1.0 / num_steps, dtype=torch.float32, device=device)
-    t = torch.tensor(1.0, dtype=torch.float32, device=device)
-    x_t = noise
-    for _ in range(num_steps):
-        v_t = model.denoise_step(
-            state, prefix_pad_masks, past_key_values, x_t, t.expand(bsize), limoe_contrib=limoe_contrib
-        )
-        x_t = x_t + dt * v_t
-        t = t + dt
-    return x_t
+    if hasattr(model, "route_past_key_values"):
+        past_key_values = model.route_past_key_values(past_key_values)
+    return functools.partial(model.denoise_step, state, prefix_pad_masks, past_key_values, limoe_contrib=limoe_contrib)
+
+
+def sample_actions_with_noise(model, device, observation, noise, num_steps: int) -> torch.Tensor:
+    """Euler ODE flow-matching sampler with an explicit initial noise tensor x_T."""
+    actions, _ = euler_sample(prepare_velocity(model, observation), noise.to(device), num_steps)
+    return actions
 
 
 class TorchPolicy(_base_policy.BasePolicy):
     """Batched PyTorch wrapper around ForceVLA with exact OpenPI input/output transforms."""
 
-    def __init__(self, model, device, input_transforms=(), output_transforms=(), sample_kwargs=None, metadata=None):
+    def __init__(
+        self, model, device, input_transforms=(), output_transforms=(), sample_kwargs=None, metadata=None,
+        norm_stats_path=None,
+    ):
         self._model = model
         self._device = device
         self._input_transform = transforms.compose(input_transforms)
         self._output_transform = transforms.compose(output_transforms)
         self._sample_kwargs = sample_kwargs or {}
         self._metadata = metadata or {}
+        self.norm_stats_path = norm_stats_path
         self.generator: torch.Generator | None = None
         self.model_times_ms: list[float] = []
 
-    def _run_model(self, observation: _model.Observation) -> torch.Tensor:
+    def _run_model(self, observation: _model.Observation, capture_step: int | None = None):
         if str(self._device).startswith("cuda"):
             torch.cuda.synchronize(self._device)
         start = time.monotonic()
         with torch.no_grad():
-            if self.generator is None:
+            captured = None
+            if self.generator is None and capture_step is None:
                 actions = self._model.sample_actions(self._device, observation, **self._sample_kwargs)
             else:
                 cfg = self._model.config
-                noise = torch.randn(
-                    (observation.state.shape[0], cfg.action_horizon, cfg.action_dim),
-                    generator=self.generator,
-                    device=self.generator.device,
-                    dtype=torch.float32,
-                )
-                actions = sample_actions_with_noise(
-                    self._model,
-                    self._device,
-                    observation,
-                    noise,
+                shape = (observation.state.shape[0], cfg.action_horizon, cfg.action_dim)
+                if self.generator is None:
+                    noise = self._model.sample_noise(shape, self._device)
+                else:
+                    noise = torch.randn(
+                        shape, generator=self.generator, device=self.generator.device, dtype=torch.float32
+                    )
+                actions, captured = euler_sample(
+                    prepare_velocity(self._model, observation), noise,
                     num_steps=int(self._sample_kwargs.get("num_steps", 10)),
+                    capture_step=capture_step,
                 )
         if str(self._device).startswith("cuda"):
             torch.cuda.synchronize(self._device)
         elapsed_ms = (time.monotonic() - start) * 1000.0
         self.model_times_ms.append(elapsed_ms)
-        return actions, elapsed_ms
+        return actions, elapsed_ms, captured
 
     def infer(self, obs: dict) -> dict:
         return self.infer_batch([obs])[0]
 
-    def infer_batch(self, obs_list: list[dict]) -> list[dict]:
+    def _prepare_batch(self, obs_list):
+        if not obs_list:
+            raise ValueError("At least one observation is required")
         per_sample = []
         for obs in obs_list:
             inputs = tree.map_structure(lambda x: x, obs)
@@ -152,8 +158,35 @@ class TorchPolicy(_base_policy.BasePolicy):
             per_sample.append(inputs)
 
         batched = tree.map_structure(lambda *xs: np.concatenate(xs, axis=0), *per_sample)
-        observation = to_torch_observation(batched, self._device)
-        actions, elapsed_ms = self._run_model(observation)
+        return per_sample, to_torch_observation(batched, self._device)
+
+    def velocity_tensor(self, obs_list: list[dict], x_t, t) -> torch.Tensor:
+        """Compute the velocity at supplied flow states, preserving the caller's gradient mode."""
+        cfg = self._model.config
+        x_t = torch.as_tensor(x_t, dtype=torch.float32, device=self._device)
+        if x_t.shape != (len(obs_list), cfg.action_horizon, cfg.action_dim):
+            raise ValueError(f"Expected batched model actions [B,{cfg.action_horizon},{cfg.action_dim}], got {x_t.shape}")
+        t = torch.as_tensor(t, dtype=torch.float32, device=self._device)
+        if t.ndim == 0:
+            t = t.expand(len(obs_list))
+        if t.shape != (len(obs_list),):
+            raise ValueError(f"Expected a scalar time or one time per observation, got {t.shape}")
+        _, observation = self._prepare_batch(obs_list)
+        return prepare_velocity(self._model, observation)(x_t, t).float()
+
+    @torch.no_grad()
+    def predict_velocity(self, obs_list: list[dict], x_t, t) -> np.ndarray:
+        """Evaluate teacher velocities with the same model-space transforms as the student."""
+        if self._model.training:
+            self._model.eval()
+        return self.velocity_tensor(obs_list, x_t, t).cpu().numpy()
+
+    def infer_batch(self, obs_list: list[dict], *, capture_step: int | None = None) -> list[dict]:
+        per_sample, observation = self._prepare_batch(obs_list)
+        actions, elapsed_ms, captured = self._run_model(observation, capture_step)
+        if captured is not None:
+            x_t = captured[0].cpu().numpy()
+            t = captured[1].item()
 
         results = []
         for i, inputs in enumerate(per_sample):
@@ -162,6 +195,8 @@ class TorchPolicy(_base_policy.BasePolicy):
                 "actions": actions[i].to(torch.float32).cpu().numpy(),
             }
             outputs = self._output_transform(outputs)
+            if captured is not None:
+                outputs.update(x_t=x_t[i], t=t)
             outputs["policy_timing"] = {"infer_ms": elapsed_ms / len(per_sample)}
             results.append(outputs)
         return results
@@ -177,25 +212,36 @@ def load_torch_policy(
     device: str,
     denoise_steps: int | None = None,
 ) -> TorchPolicy:
-    """Instantiate ForceVLA (18-layer or paired-depth pruned) and load safetensors + norm stats."""
+    """Instantiate a full or pruned ForceVLA model and load safetensors and normalization statistics."""
     model_config = train_config.model
     pytorch_config = make_pytorch_config(model_config)
 
     manifest_path = os.path.join(checkpoint_dir, "pruning_manifest.json")
     if os.path.isfile(manifest_path):
+        from prune_forge import validate_layers
+
         with open(manifest_path, encoding="utf-8") as f:
             manifest = json.load(f)
-        depth = manifest["transformer_depth"]
-        keep = manifest["keep_layer_indices"]
-        if (
-            manifest.get("format_version") != 1
-            or manifest.get("paired_stacks") is not True
-            or type(depth) is not int
-            or depth != len(keep)
-            or keep != sorted(set(keep))
-        ):
+        if (type(manifest.get("format_version")) is not int or manifest["format_version"] != 1
+                or type(manifest.get("paired_stacks")) is not bool):
             raise ValueError(f"Invalid pruning_manifest.json in {checkpoint_dir}")
-        pytorch_config = dataclasses.replace(pytorch_config, transformer_depth=depth)
+
+        def stack_depth(depth_key, indices_key):
+            depth, indices = manifest.get(depth_key), manifest.get(indices_key)
+            if type(depth) is not int or not isinstance(indices, list) or depth != len(indices):
+                raise ValueError(f"Invalid {depth_key} or {indices_key} in {manifest_path}")
+            validate_layers(indices)
+            return depth
+
+        if manifest["paired_stacks"]:
+            depth = stack_depth("transformer_depth", "keep_layer_indices")
+            pytorch_config = dataclasses.replace(pytorch_config, transformer_depth=depth)
+        else:
+            vlm_depth = stack_depth("vlm_depth", "vlm_layer_indices")
+            expert_depth = stack_depth("expert_depth", "expert_layer_indices")
+            kv_map = validate_kv_map(manifest.get("expert_to_vlm_kv_map"), vlm_depth, expert_depth)
+            pytorch_config = dataclasses.replace(pytorch_config, vlm_depth=vlm_depth, expert_depth=expert_depth,
+                                                 expert_to_vlm_kv_map=kv_map)
 
     if isinstance(model_config, _pi0_force_concat.Pi0GuidanceConcatConfig):
         model_cls = Pi0ForceConcatPytorch
@@ -206,7 +252,9 @@ def load_torch_policy(
 
     print(
         f"[policy_runtime] Loading {model_cls.__name__} "
-        f"(depth={pytorch_config.transformer_depth or 'full'}) from {checkpoint_dir} ...",
+        f"(vlm_depth={pytorch_config.vlm_depth or pytorch_config.transformer_depth or 'full'}, "
+        f"expert_depth={pytorch_config.expert_depth or pytorch_config.transformer_depth or 'full'}) "
+        f"from {checkpoint_dir} ...",
         flush=True,
     )
     model = model_cls(pytorch_config).to(device)
@@ -234,4 +282,5 @@ def load_torch_policy(
             *data_config.data_transforms.outputs,
         ],
         metadata=train_config.policy_metadata,
+        norm_stats_path=norm_stats_dir / "norm_stats.json",
     )
