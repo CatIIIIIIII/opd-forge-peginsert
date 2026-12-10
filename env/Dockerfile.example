@@ -55,7 +55,7 @@ RUN /.venv/bin/python -c "\
 import pathlib, shutil, transformers; \
 dst = pathlib.Path(transformers.__file__).parent; \
 src = pathlib.Path('/tmp/transformers_replace'); \
-[shutil.copy2(p, dst / p.relative_to(src)) for p in src.rglob('*.py') if p.name != 'check.py']" && \
+[shutil.copy2(p, dst / p.relative_to(src)) for p in src.rglob('*.py')]" && \
     rm -rf /tmp/requirements.txt /tmp/transformers_replace
 
 WORKDIR /env
