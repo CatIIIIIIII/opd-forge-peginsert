@@ -15,6 +15,8 @@
   - `env/Dockerfile.example` 与 `env/env.example`：容器构建与环境变量模板。
 - `README.md`：本总览文档（符号定义、算法流程与伪代码）。
 
+本仓现已提供完整的剪枝与在线策略蒸馏（OPD）实现，包括对称配对层剪枝与非对称 VLM/动作专家深度剪枝（`ReadOnlyKV` 最近层前缀缓存路由）、学生闭环采样、冻结教师速度与中间层特征标注，以及支持 Adafactor/AdamW、余弦学习率调度与动态衰减中间层对齐的 OPD 训练器。教师、仅剪枝学生和蒸馏学生共用同一闭环评估入口。[采样与标注](env/README.md#prepare-a-labeled-opd-batch) · [训练与重载](env/README.md#train-a-student-on-a-labeled-opd-batch)
+
 ## 公开教师模型
 
 - **ModelScope 公开仓库**：`nwang227/forcevla-forge-peginsert-teacher`（18 层 ForceVLA 教师权重 `model.safetensors`、`config.json` 与归一化统计量 `assets/forge_peg_insert_wrench/norm_stats.json`，不含训练超参数）。

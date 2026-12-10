@@ -9,7 +9,7 @@ It includes:
 - Setup, patching, environment verification, ModelScope teacher download, and closed-loop evaluation scripts (`scripts/`).
 - Container template (`Dockerfile.example`) and environment variable template (`env.example`).
 
-It intentionally excludes OPD training scripts and training hyperparameters (see `../opd_pseudocode.txt`).
+The reference release provides the algorithm pseudocode. This repository adds an OPD trainer and records the hyperparameters used for its own experiments.
 
 ---
 
@@ -70,6 +70,14 @@ uv pip install --python "$VENV_PYTHON" \
 # Install exact pinned runtime dependencies
 uv pip install --python "$VENV_PYTHON" -r requirements.txt
 
+# IsaacLab is imported directly from its source tree. Install the packages used
+# by its task registry and dataset utilities into the same Python environment.
+# flatdict 4.0.1 uses pkg_resources during its isolated setuptools build.
+uv pip install --python "$VENV_PYTHON" \
+  --build-constraint <(printf 'setuptools==80.9.0\n') \
+  setuptools==80.9.0 toml==0.10.2 prettytable==3.18.0 \
+  hidapi==0.14.0.post2 flatdict==4.0.1 h5py==3.13.0
+
 # Optional: install modelscope (either in this venv or a separate download venv) for teacher download
 uv pip install --python "$VENV_PYTHON" modelscope
 ```
@@ -83,7 +91,7 @@ bash scripts/apply_patches.sh --venv-python "$VENV_PYTHON" --isaaclab-dir "$ISAA
 ```
 
 What this patches:
-1. **Transformers modeling replacement** (`transformers==4.53.2`): installs the 4 OpenPI Gemma/PaliGemma/SigLIP files from `model_src/openpi/models_pytorch/transformers_replace/` required by `PI0Pytorch` / `Pi0ForceConcatPytorch`.
+1. **Transformers modeling replacement** (`transformers==4.53.2`) installs the five vendored files, including `models/siglip/check.py`, from `model_src/openpi/models_pytorch/transformers_replace/`.
 2. **IsaacLab v2.3.2 overlay** (4 files):
    - `direct/factory/factory_env.py`: exposes per-env `extras["ep_succeeded_vec"]`.
    - `direct/forge/__init__.py`: registers `Isaac-Forge-PegInsert-Camera-Direct-v0`.
@@ -125,9 +133,11 @@ bash scripts/run_python.sh scripts/eval_forge_peginsert.py \
   --start_seeds 3 --start_seed_base 9100 --repeats 1 \
   --noise_mode fixed --noise_seed 84123 --env_step_seed fixed \
   --action_horizon 5 --denoise_steps 5 --num_steps 200 \
-  --video_dir ./eval_out/videos --max_videos 2 \
-  --summary_path ./eval_out/summary.json
+  --video_dir "$WORK_DIR/opd_runs/teacher-reference/videos" --max_videos 2 \
+  --summary_path "$WORK_DIR/opd_runs/teacher-reference/summary.json"
 ```
+
+After each environment reset, the evaluator renders 24 frames before reading either camera. This refreshes the scene and lets the two RTX views settle without advancing physics. The setting is recorded as `reset_renders` in the evaluation summary and the capture manifest. Pass `--reset-renders 0` only to reproduce historical runs that could return the previous episode's last RGB frame at the first query.
 
 ### Evaluating a paired-depth pruned student checkpoint
 
@@ -144,7 +154,62 @@ Place a `pruning_manifest.json` alongside `model.safetensors` and `assets/forge_
 
 *(Indices above are illustrative only; replace with your chosen sorted layer indices.)* `scripts/policy_runtime.py` detects `pruning_manifest.json` automatically and instantiates `Pi0ForceConcatPytorch` with `transformer_depth`.
 
+## Prepare a labeled OPD batch
+
+Run the following from the repository root **after** preparing the reference environment, teacher checkpoint, tokenizer and Isaac assets. Paths below assume Bash and a local `env/local.env`. Each export, capture and labeling command takes a new output directory.
+
+```bash
+source env/local.env
+OUT="$WORK_DIR/opd_runs/first"
+
+# M3 conversion control. The check compares complete 50×32 outputs with a fixed observation and noise.
+"$VENV_PYTHON" env/scripts/prune_forge.py --teacher "$TEACHER_CKPT_DIR" \
+  --output "$WORK_DIR/checkpoints/full18" --strategy-name identity --keep-layers {0..17}
+"$VENV_PYTHON" env/scripts/verify_full_depth.py --teacher "$TEACHER_CKPT_DIR" --student "$WORK_DIR/checkpoints/full18"
+
+# First shallow student. Change the name and the list to test another selection.
+"$VENV_PYTHON" env/scripts/prune_forge.py --teacher "$TEACHER_CKPT_DIR" \
+  --output "$WORK_DIR/checkpoints/first12" --strategy-name first12 --keep-layers {0..11}
+
+# Use a separate rollout seed from the teacher/student comparison at reset seed 9100.
+bash env/scripts/run_python.sh env/scripts/eval_forge_peginsert.py \
+  --checkpoint "$WORK_DIR/checkpoints/first12" --collect-dir "$OUT/samples" --headless \
+  --num_envs 1 --start_seeds 1 --start_seed_base 19100 --noise_mode fixed --noise_seed 184123 \
+  --action_horizon 5 --denoise_steps 5 --num_steps 200 --summary_path "$OUT/rollout.json"
+
+"$VENV_PYTHON" env/scripts/label_opd.py --samples "$OUT/samples" --teacher "$TEACHER_CKPT_DIR" \
+  --output "$OUT/labels" --device cuda:0 --batch-size 1 --verify-count 5
+"$VENV_PYTHON" env/scripts/opd_data.py --samples "$OUT/samples" --labels "$OUT/labels" --batch-size 8
+```
+
+For the teacher single-episode check, run the evaluation command above without `--collect-dir`, set `--checkpoint` to the teacher and provide `--video_dir`. For the 12-episode teacher and shallow-student comparison, run the reference evaluation command in the preceding section for each checkpoint, with identical seeds and separate output paths. The JSON arrays `results` and `episode_steps` share episode order. Check the actual step counts as well as the successful-episode total.
+
+**Layer selection (paired & asymmetric).** For paired-depth pruning, both transformer stacks share zero-based teacher indices in strictly increasing order via `--keep-layers` (e.g., `--keep-layers 0 6 11 17 --strategy-name uniform_ends_4`). For asymmetric VLM/expert depth pruning, specify `--keep-vlm-layers` and `--keep-expert-layers` separately (e.g., `--keep-vlm-layers 0 6 11 17 --keep-expert-layers 0 2 4 6 8 9 11 13 15 17 --strategy-name asym_4_10`); `prune_forge.py` records the nearest-layer `expert_to_vlm_kv_map` in `pruning_manifest.json`, and `policy_runtime.py` routes read-only prefix KV caches (`ReadOnlyKV`) consistently during both evaluation and training. The manifest records the strategy, teacher weight SHA-256 and explicit teacher-to-student mapping.
+
+**Data format.** Each `samples/NNNNNNNN.npz` stores the query, episode and environment IDs, control step, denoising index, two uint8 RGB images, raw float32 state of length 14, prompt, Euler time and complete pre-update `x_t`. Each matching label stores the sample ID and float32 `v_target`. Both flow tensors have shape `(50,32)`. Environment control takes the first seven action channels. The manifest associates labels with a specific capture run and records input-asset fingerprints. A manifest marks a completed directory. Use a new output path if collection was interrupted before completion.
+
+`iter_labeled_batches(samples, labels, batch_size)` in `env/scripts/opd_data.py` yields `observations`, `x_t`, `t`, `v_target` and `sample_id`. With one environment and the settings above, expect 40 records and `time_counts = [8,8,8,8,8]`. Parallel environments share the selected Euler index per batched policy query. The final partial rollout batch contributes only its requested episodes.
+
+**Lightweight regression.** From the repository root, run `python -B -m unittest discover -s env/scripts/tests -v` in an environment with NumPy and PyTorch. The serialized checkpoint round-trip also requires safetensors. The suite uses synthetic weights and inputs and runs on CPU.
+
 ---
+
+## Train a student on a labeled OPD batch
+
+Use the student checkpoint that collected the samples. The command below makes ten optimizer updates on the 40-record, single-episode example above. The effective batch is four, accumulated one observation at a time.
+
+```bash
+source env/local.env
+OUT="$WORK_DIR/opd_runs/first"
+"$VENV_PYTHON" env/scripts/train_opd.py \
+  --student "$WORK_DIR/checkpoints/first12" --samples "$OUT/samples" --labels "$OUT/labels" \
+  --output "$OUT/trained" --steps 10 --batch-size 4 --seed 34123 \
+  --lr 0.00001 --clip-norm 1 --device cuda:0
+```
+
+The loss matches the teacher velocity at the recorded student flow state over all 50 positions and the first seven action channels. Training reuses inference preprocessing and disables dropout. The optimizer updates FP32 master parameters with `--optimizer {adafactor,adamw}` (default `adafactor`) and `--lr-schedule {constant,cosine}` (with `--warmup-steps`, `--schedule-total-steps`, and `--min-lr-ratio`). Optional intermediate-layer feature distillation (LIMoE output + source-matched action expert anchors) is enabled via `label_opd.py --save-aux-features` and `train_opd.py --aux-limoe-weight / --aux-expert-weight`, with `--aux-schedule {constant,linear_decay}` (`--aux-hold-steps`, `--aux-decay-end-steps`). The vision encoder and vocabulary parameters stay frozen. A seeded shuffle covers the data without replacement in each pass.
+
+The standard evaluation and collection commands accept `$OUT/trained/checkpoint`. The adjacent `training_state.pt` stores the optimizer state. To continue, point `--student` to that checkpoint, add `--resume`, choose a new output directory and supply the number of additional steps. With the same capture, reuse the original optimizer settings and shuffle seed. For a new OPD round, first collect fresh trajectories with that checkpoint and label them with the frozen teacher.
 
 ## Key Runtime Notes
 
