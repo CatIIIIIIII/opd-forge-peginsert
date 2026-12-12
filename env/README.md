@@ -211,6 +211,31 @@ The loss matches the teacher velocity at the recorded student flow state over al
 
 The standard evaluation and collection commands accept `$OUT/trained/checkpoint`. The adjacent `training_state.pt` stores the optimizer state. To continue, point `--student` to that checkpoint, add `--resume`, choose a new output directory and supply the number of additional steps. With the same capture, reuse the original optimizer settings and shuffle seed. For a new OPD round, first collect fresh trajectories with that checkpoint and label them with the frozen teacher.
 
+## Main experiment scripts (SLEB-V & Asymmetric Pruning)
+
+1. **Method 1 — SLEB-V iterative greedy layer selection** (`env/scripts/select_layers_sleb.py`): selects paired layers on a stratified calibration capture by iteratively removing the layer with the smallest velocity-MSE increase, writes per-round layer sensitivity diagnostics to JSON, and optionally exports the pruned student directly:
+```bash
+source env/local.env
+"$VENV_PYTHON" env/scripts/select_layers_sleb.py \
+  --teacher "$TEACHER_CKPT_DIR" --samples "$OUT/samples" --labels "$OUT/labels" \
+  --target-depth 6 --objective mse --num-calibration 64 \
+  --output "$WORK_DIR/opd_runs/sleb_v_6_report.json" \
+  --export-student "$WORK_DIR/checkpoints/sleb_v_6"
+```
+
+2. **Unified closed-loop multi-round OPD runner** (`env/scripts/run_opd_experiment.py`): orchestrates pruning, 10 rounds of on-policy rollout capture (8 episodes/round), frozen teacher labeling, OPD training (50 steps/round, effective batch 16), and isolated 100-episode evaluation. Built-in presets cover baseline reproduction (`baseline_12`, `baseline_6`), Method 1 (`sleb_v_6`, or pass `--sleb-report`), and Method 2 (`asym_4_10`):
+```bash
+source env/local.env
+# Preview commands without executing (--dry-run), or remove --dry-run to execute:
+"$VENV_PYTHON" env/scripts/run_opd_experiment.py \
+  --preset sleb_v_6 --teacher "$TEACHER_CKPT_DIR" \
+  --output-dir "$WORK_DIR/opd_runs/sleb_v_6" --eval-at-rounds 2 4 10 --dry-run
+
+"$VENV_PYTHON" env/scripts/run_opd_experiment.py \
+  --preset asym_4_10 --teacher "$TEACHER_CKPT_DIR" \
+  --output-dir "$WORK_DIR/opd_runs/asym_4_10" --eval-at-rounds 2 4 10 --dry-run
+```
+
 ## Key Runtime Notes
 
 - **Why `bootstrap.py` is mandatory**: Isaac Sim 5.1.0 bundles its own CUDA/PyTorch extensions inside Kit. Importing `torch`, `torchvision`, `numpy`, and `gymnasium` before `AppLauncher` prevents ABI/version conflicts.
