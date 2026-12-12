@@ -1,37 +1,35 @@
-# Reproducible Runtime Environment: IsaacLab Forge Peg-in-Hole + ForceVLA (PyTorch)
+# 可复现运行环境：IsaacLab Forge 插销任务与 ForceVLA（PyTorch）
 
-This directory provides the exact sanitized runtime environment required to run the public 18-layer ForceVLA teacher (`nwang227/forcevla-forge-peginsert-teacher`) and paired-depth pruned student policies on the IsaacLab Forge PegInsert task.
+本目录提供在 **IsaacLab Forge PegInsert** 任务上运行公开 18 层 ForceVLA 教师模型（`nwang227/forcevla-forge-peginsert-teacher`）、执行对称/非对称深度剪枝与在线策略蒸馏（OPD）所需的完整运行环境与代码。
 
-It includes:
-- Pinned Python 3.11.9 runtime dependencies (`requirements.txt` + full 264-package snapshot in `verified/pip_freeze_reference.txt`).
-- Exact 4-file overlay for upstream `IsaacLab v2.3.2` (`isaaclab_overlay/`, BSD-3-Clause).
-- Exact sanitized ForceVLA / OpenPI PyTorch model-loading code (`model_src/`, Apache-2.0), including `models_pytorch/transformers_replace/` for `transformers==4.53.2` and paired-depth `transformer_depth` support.
-- Setup, patching, environment verification, ModelScope teacher download, and closed-loop evaluation scripts (`scripts/`).
-- Container template (`Dockerfile.example`) and environment variable template (`env.example`).
-
-The reference release provides the algorithm pseudocode. This repository adds an OPD trainer and records the hyperparameters used for its own experiments.
+主要内容包括：
+- 锁定的 Python 3.11.9 依赖清单（`requirements.txt` 及 `verified/pip_freeze_reference.txt` 中的 264 项完整快照）。
+- 针对上游 `IsaacLab v2.3.2` 的 4 文件精确补丁（`isaaclab_overlay/`，BSD-3-Clause）。
+- ForceVLA / OpenPI PyTorch 模型与推理源码（`model_src/`，Apache-2.0），包含 `transformers==4.53.2` 替换补丁、对称深度 `transformer_depth` 与非对称深度 `ReadOnlyKV` 前缀缓存路由支持。
+- 环境安装、补丁应用、环境自检、教师下载、剪枝导出、SLEB-V 选层、在线采样标注、OPD 训练、闭环评测与主实验脚本（`scripts/`）以及 44 项 CPU 单元测试（`scripts/tests/`）。
+- 容器构建模板（`Dockerfile.example`）与本地环境变量模板（`env.example`）。
 
 ---
 
-## Verified Reference Configuration
+## 参考运行配置
 
-| Component | Verified Reference Version |
-|---|---|
-| Operating system | Ubuntu 22.04 LTS (`x86_64`) |
-| GPU requirement | NVIDIA RTX / A-series GPU with Vulkan + CUDA driver (>= 24 GB VRAM recommended for 18-layer teacher + 4 parallel camera envs) |
-| Simulation engine | NVIDIA Isaac Sim `5.1.0-rc.19+release.26219.9c81211b.gl` (standalone Isaac Sim 5.1.0 release) |
-| IsaacLab base | `isaac-sim/IsaacLab` tag `v2.3.2` + 4-file overlay in `isaaclab_overlay/` |
+| 组件 | 验证通过的版本 |
+| --- | --- |
+| 操作系统 | Ubuntu 22.04 / 24.04 LTS（`x86_64`） |
+| GPU 要求 | 支持 Vulkan 与 CUDA 的 NVIDIA RTX / A 系列 GPU（建议显存 ≥ 24 GB，用于 18 层教师 + 4 并行相机环境；NVIDIA 580 系列驱动已验证稳定支持双相机 RTX 渲染） |
+| 仿真引擎 | NVIDIA Isaac Sim `5.1.0` 独立发行包（`5.1.0-rc.19+release.26219.9c81211b.gl`） |
+| IsaacLab 基线 | `isaac-sim/IsaacLab` 标签 `v2.3.2` + `isaaclab_overlay/` 中的 4 个补丁文件 |
 | Python | `3.11.9` |
-| PyTorch / CUDA wheels | `torch==2.7.1+cu126`, `torchvision==0.22.1+cu126` |
-| Transformers | `transformers==4.53.2` + `model_src/openpi/models_pytorch/transformers_replace/` |
-| Key runtime packages | `safetensors==0.5.3`, `numpy==1.26.4`, `gymnasium==0.29.1`, `scipy==1.15.3`, `jax==0.5.3`, `flax==0.10.2` (`JAX_PLATFORMS=cpu`) |
-| Public teacher checkpoint | ModelScope `nwang227/forcevla-forge-peginsert-teacher` (`Pi0GuidanceConcatConfig`, 18 layers, 6-DOF wrench layout) |
+| PyTorch / CUDA | `torch==2.7.1+cu126`、`torchvision==0.22.1+cu126` |
+| Transformers | `transformers==4.53.2` + `model_src/openpi/models_pytorch/transformers_replace/`（5 个文件） |
+| 关键依赖 | `safetensors==0.5.3`、`numpy==1.26.4`、`gymnasium==0.29.1`、`scipy==1.15.3`、`jax==0.5.3`、`flax==0.10.2`（`JAX_PLATFORMS=cpu`） |
+| 公开教师权重 | ModelScope `nwang227/forcevla-forge-peginsert-teacher`（`Pi0GuidanceConcatConfig`，18 层，6-DOF 力/力矩输入） |
 
 ---
 
-## Step-by-Step Installation (Linux x86_64 + NVIDIA GPU)
+## 分步安装指南（Linux x86_64 + NVIDIA GPU）
 
-### 1. System libraries and tools
+### 1. 安装系统依赖与 `uv`
 
 ```bash
 sudo apt-get update
@@ -42,63 +40,61 @@ sudo apt-get install -y --no-install-recommends \
 curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
-### 2. Prepare Isaac Sim 5.1.0 and IsaacLab v2.3.2
+### 2. 准备 Isaac Sim 5.1.0 与 IsaacLab v2.3.2
 
-1. Download and extract standalone NVIDIA Isaac Sim 5.1.0 (Linux x86_64) into `$WORK_DIR/isaac-sim` so `$WORK_DIR/isaac-sim/setup_python_env.sh` exists. Accept the Isaac Sim license agreement as required by NVIDIA.
-2. Clone upstream IsaacLab at exact tag `v2.3.2`:
+1. 下载并解压 Linux x86_64 独立版 NVIDIA Isaac Sim 5.1.0 至 `$WORK_DIR/isaac-sim`，确保存在 `$WORK_DIR/isaac-sim/setup_python_env.sh`。
+2. 检出精确标签 `v2.3.2` 的上游 IsaacLab：
 
 ```bash
 cd env
 cp env.example local.env
-# Edit local.env to match your disk paths (WORK_DIR, ISAAC_PATH, ISAACLAB_PATH, etc.)
+# 按本机磁盘路径编辑 local.env（WORK_DIR、ISAAC_PATH、ISAACLAB_PATH 等）
 source local.env
 mkdir -p "$WORK_DIR"
 
 git clone --branch v2.3.2 --depth 1 https://github.com/isaac-sim/IsaacLab.git "$ISAACLAB_PATH"
 ```
 
-### 3. Create the Python 3.11.9 virtual environment
+### 3. 创建 Python 3.11.9 虚拟环境
 
 ```bash
 uv venv --python 3.11.9 "$VENV_DIR"
 
-# Install PyTorch CUDA 12.6 wheels first
+# 先安装 CUDA 12.6 版 PyTorch
 uv pip install --python "$VENV_PYTHON" \
   --index-url https://download.pytorch.org/whl/cu126 \
   'torch==2.7.1+cu126' 'torchvision==0.22.1+cu126'
 
-# Install exact pinned runtime dependencies
+# 安装锁定依赖
 uv pip install --python "$VENV_PYTHON" -r requirements.txt
 
-# IsaacLab is imported directly from its source tree. Install the packages used
-# by its task registry and dataset utilities into the same Python environment.
-# flatdict 4.0.1 uses pkg_resources during its isolated setuptools build.
+# IsaacLab 直接从源码导入，补齐其任务注册与数据工具所需依赖
 uv pip install --python "$VENV_PYTHON" \
   --build-constraint <(printf 'setuptools==80.9.0\n') \
   setuptools==80.9.0 toml==0.10.2 prettytable==3.18.0 \
   hidapi==0.14.0.post2 flatdict==4.0.1 h5py==3.13.0
 
-# Optional: install modelscope (either in this venv or a separate download venv) for teacher download
+# 可选：安装 modelscope 用于下载公开教师模型
 uv pip install --python "$VENV_PYTHON" modelscope
 ```
 
-*(Alternatively, build a container using `Dockerfile.example` and mount `/isaac-sim` and `/workspace/IsaacLab`.)*
+*(也可以基于 `Dockerfile.example` 构建容器，并挂载 `/isaac-sim` 与 `/workspace/IsaacLab`。)*
 
-### 4. Apply required patches (IsaacLab overlay + `transformers==4.53.2` replacement)
+### 4. 应用补丁（IsaacLab 4 文件补丁 + `transformers==4.53.2` 5 文件补丁）
 
 ```bash
 bash scripts/apply_patches.sh --venv-python "$VENV_PYTHON" --isaaclab-dir "$ISAACLAB_PATH"
 ```
 
-What this patches:
-1. **Transformers modeling replacement** (`transformers==4.53.2`) installs the five vendored files, including `models/siglip/check.py`, from `model_src/openpi/models_pytorch/transformers_replace/`.
-2. **IsaacLab v2.3.2 overlay** (4 files):
-   - `direct/factory/factory_env.py`: exposes per-env `extras["ep_succeeded_vec"]`.
-   - `direct/forge/__init__.py`: registers `Isaac-Forge-PegInsert-Camera-Direct-v0`.
-   - `direct/forge/forge_env.py`: adds `TiledCamera` wrist/front RGB rendering, computes and exposes `env.unwrapped.noisy_torque` (6-DOF wrench), and supports optional `FORGE_TABLE_USD_PATH` offline table override.
-   - `direct/forge/forge_env_cfg.py`: sets `ft_force=0.25`, `ft_torque=0.18`, defines 224x224 `TiledCameraCfg` sensors, and sets `render_interval=decimation`, `scene.clone_in_fabric=False`.
+补丁内容说明：
+1. **Transformers 模型替换补丁**（`transformers==4.53.2`）：安装 `model_src/openpi/models_pytorch/transformers_replace/` 下的全部 5 个文件（含 `models/siglip/check.py`）。
+2. **IsaacLab v2.3.2 补丁**（4 个文件）：
+   - `direct/factory/factory_env.py`：暴露逐环境成功标记 `extras["ep_succeeded_vec"]`。
+   - `direct/forge/__init__.py`：注册双相机任务 `Isaac-Forge-PegInsert-Camera-Direct-v0`。
+   - `direct/forge/forge_env.py`：增加前视/腕部 `TiledCamera` 渲染，计算并暴露 6 维力/力矩观测 `env.unwrapped.noisy_torque`，支持通过 `FORGE_TABLE_USD_PATH` 指定离线桌面 USD 路径。
+   - `direct/forge/forge_env_cfg.py`：配置力觉噪声（`ft_force=0.25`、`ft_torque=0.18`）、224×224 双相机参数，以及 `render_interval=decimation`、`scene.clone_in_fabric=False`。
 
-### 5. Download the public 18-layer ForceVLA teacher checkpoint
+### 5. 下载公开 18 层 ForceVLA 教师检查点
 
 ```bash
 "$VENV_PYTHON" scripts/download_teacher.py \
@@ -106,11 +102,11 @@ What this patches:
   --prefetch_tokenizer
 ```
 
-This downloads `nwang227/forcevla-forge-peginsert-teacher` (`model.safetensors` ~14.2 GB, `config.json`, `assets/forge_peg_insert_wrench/norm_stats.json`) and pre-caches `paligemma_tokenizer.model` (~4.3 MB) into `$OPENPI_DATA_HOME/big_vision/`.
+该命令从 ModelScope 下载 `nwang227/forcevla-forge-peginsert-teacher`（`model.safetensors` 约 14.2 GB、`config.json` 与归一化统计文件 `assets/forge_peg_insert_wrench/norm_stats.json`），并预缓存 `paligemma_tokenizer.model`（约 4.3 MB）至 `$OPENPI_DATA_HOME/big_vision/`。
 
-> **Offline asset note**: On first simulation launch, Isaac Sim fetches NVIDIA's public Forge/Factory USD assets (`factory_peg_8mm.usd`, `factory_hole_8mm.usd`, `franka_mimic.usd`, `table_instanceable.usd`) from `ISAAC_NUCLEUS_DIR` / `ISAACLAB_NUCLEUS_DIR`. If using a local mirror for the table USD, set `FORGE_TABLE_USD_PATH` in `local.env`.
+> **离线场景资产说明**：首次启动仿真时，Isaac Sim 会从 `ISAAC_NUCLEUS_DIR` / `ISAACLAB_NUCLEUS_DIR` 拉取公开 Forge/Factory USD 资产（`factory_peg_8mm.usd`、`factory_hole_8mm.usd`、`franka_mimic.usd`、`table_instanceable.usd`）。如需离线本地镜像，可通过 `--kit_args` 指定资产根目录，或在 `local.env` 设置 `FORGE_TABLE_USD_PATH`。
 
-### 6. Verify installation
+### 6. 环境自检
 
 ```bash
 bash scripts/check_env.sh
@@ -118,9 +114,9 @@ bash scripts/check_env.sh
 
 ---
 
-## Running Closed-Loop Teacher Evaluation
+## 运行闭环教师评估
 
-Always launch Isaac Sim scripts through `scripts/run_python.sh` (which sources `$ISAAC_PATH/setup_python_env.sh` and invokes `scripts/bootstrap.py` so the venv's `torch==2.7.1+cu126` is pinned before Kit appends its bundled libraries):
+所有涉及 Isaac Sim 的脚本均需通过 `scripts/run_python.sh` 启动（该脚本先加载 `$ISAAC_PATH/setup_python_env.sh` 并调用 `scripts/bootstrap.py`，确保在 Kit 加载自带库前优先锁定虚拟环境的 `torch==2.7.1+cu126`）：
 
 ```bash
 bash scripts/run_python.sh scripts/eval_forge_peginsert.py \
@@ -137,83 +133,87 @@ bash scripts/run_python.sh scripts/eval_forge_peginsert.py \
   --summary_path "$WORK_DIR/opd_runs/teacher-reference/summary.json"
 ```
 
-After each environment reset, the evaluator renders 24 frames before reading either camera. This refreshes the scene and lets the two RTX views settle without advancing physics. The setting is recorded as `reset_renders` in the evaluation summary and the capture manifest. Pass `--reset-renders 0` only to reproduce historical runs that could return the previous episode's last RGB frame at the first query.
+每次环境重置后，评估入口默认先重绘 24 帧（`--reset-renders 24`，不推进物理步进）再读取双路相机图像，以避免读到上一回合末帧缓存；该配置会记录在评估汇总与采样清单的 `reset_renders` 字段中。
 
-### Evaluating a paired-depth pruned student checkpoint
+### 评估剪枝后的学生检查点
 
-Place a `pruning_manifest.json` alongside `model.safetensors` and `assets/forge_peg_insert_wrench/norm_stats.json` in the student checkpoint directory:
+在学生权重目录中与 `model.safetensors` 和 `assets/forge_peg_insert_wrench/norm_stats.json` 同级放置 `pruning_manifest.json`（由 `prune_forge.py` 自动生成）：
 
 ```json
 {
   "format_version": 1,
   "paired_stacks": true,
   "transformer_depth": 12,
-  "keep_layer_indices": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+  "keep_layer_indices": [0, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17]
 }
 ```
 
-*(Indices above are illustrative only; replace with your chosen sorted layer indices.)* `scripts/policy_runtime.py` detects `pruning_manifest.json` automatically and instantiates `Pi0ForceConcatPytorch` with `transformer_depth`.
+`scripts/policy_runtime.py` 会自动检测 `pruning_manifest.json`，并按对称深度（`paired_stacks: true`）或非对称深度（`paired_stacks: false` + `expert_to_vlm_kv_map`）实例化模型。
 
-## Prepare a labeled OPD batch
+---
 
-Run the following from the repository root **after** preparing the reference environment, teacher checkpoint, tokenizer and Isaac assets. Paths below assume Bash and a local `env/local.env`. Each export, capture and labeling command takes a new output directory.
+## 准备带标注的 OPD 数据批次
+
+完成环境、教师权重、分词器与仿真资产准备后，可在仓库根目录执行以下步骤（每次导出、采样与标注使用新的输出目录）：
 
 ```bash
 source env/local.env
 OUT="$WORK_DIR/opd_runs/first"
 
-# M3 conversion control. The check compares complete 50×32 outputs with a fixed observation and noise.
+# 全 18 层转换核验：在固定观测与噪声下对比完整 50×32 动作输出（期望最大绝对误差为 0）
 "$VENV_PYTHON" env/scripts/prune_forge.py --teacher "$TEACHER_CKPT_DIR" \
   --output "$WORK_DIR/checkpoints/full18" --strategy-name identity --keep-layers {0..17}
 "$VENV_PYTHON" env/scripts/verify_full_depth.py --teacher "$TEACHER_CKPT_DIR" --student "$WORK_DIR/checkpoints/full18"
 
-# First shallow student. Change the name and the list to test another selection.
+# 导出浅层学生（对称剪枝示例）
 "$VENV_PYTHON" env/scripts/prune_forge.py --teacher "$TEACHER_CKPT_DIR" \
-  --output "$WORK_DIR/checkpoints/first12" --strategy-name first12 --keep-layers {0..11}
+  --output "$WORK_DIR/checkpoints/sleb_v_6" --strategy-name sleb_v_6 --keep-layers 0 10 13 14 16 17
 
-# Use a separate rollout seed from the teacher/student comparison at reset seed 9100.
+# 学生闭环采样（与测试池使用独立种子）
 bash env/scripts/run_python.sh env/scripts/eval_forge_peginsert.py \
-  --checkpoint "$WORK_DIR/checkpoints/first12" --collect-dir "$OUT/samples" --headless \
-  --num_envs 1 --start_seeds 1 --start_seed_base 19100 --noise_mode fixed --noise_seed 184123 \
+  --checkpoint "$WORK_DIR/checkpoints/sleb_v_6" --collect-dir "$OUT/samples" --headless \
+  --num_envs 4 --start_seeds 2 --start_seed_base 70100 --noise_mode fixed --noise_seed 184001 \
   --action_horizon 5 --denoise_steps 5 --num_steps 200 --summary_path "$OUT/rollout.json"
 
+# 冻结 18 层教师单步速度场标注与读取校验
 "$VENV_PYTHON" env/scripts/label_opd.py --samples "$OUT/samples" --teacher "$TEACHER_CKPT_DIR" \
   --output "$OUT/labels" --device cuda:0 --batch-size 1 --verify-count 5
 "$VENV_PYTHON" env/scripts/opd_data.py --samples "$OUT/samples" --labels "$OUT/labels" --batch-size 8
 ```
 
-For the teacher single-episode check, run the evaluation command above without `--collect-dir`, set `--checkpoint` to the teacher and provide `--video_dir`. For the 12-episode teacher and shallow-student comparison, run the reference evaluation command in the preceding section for each checkpoint, with identical seeds and separate output paths. The JSON arrays `results` and `episode_steps` share episode order. Check the actual step counts as well as the successful-episode total.
-
-**Layer selection (paired & asymmetric).** For paired-depth pruning, both transformer stacks share zero-based teacher indices in strictly increasing order via `--keep-layers` (e.g., `--keep-layers 0 6 11 17 --strategy-name uniform_ends_4`). For asymmetric VLM/expert depth pruning, specify `--keep-vlm-layers` and `--keep-expert-layers` separately (e.g., `--keep-vlm-layers 0 6 11 17 --keep-expert-layers 0 2 4 6 8 9 11 13 15 17 --strategy-name asym_4_10`); `prune_forge.py` records the nearest-layer `expert_to_vlm_kv_map` in `pruning_manifest.json`, and `policy_runtime.py` routes read-only prefix KV caches (`ReadOnlyKV`) consistently during both evaluation and training. The manifest records the strategy, teacher weight SHA-256 and explicit teacher-to-student mapping.
-
-**Data format.** Each `samples/NNNNNNNN.npz` stores the query, episode and environment IDs, control step, denoising index, two uint8 RGB images, raw float32 state of length 14, prompt, Euler time and complete pre-update `x_t`. Each matching label stores the sample ID and float32 `v_target`. Both flow tensors have shape `(50,32)`. Environment control takes the first seven action channels. The manifest associates labels with a specific capture run and records input-asset fingerprints. A manifest marks a completed directory. Use a new output path if collection was interrupted before completion.
-
-`iter_labeled_batches(samples, labels, batch_size)` in `env/scripts/opd_data.py` yields `observations`, `x_t`, `t`, `v_target` and `sample_id`. With one environment and the settings above, expect 40 records and `time_counts = [8,8,8,8,8]`. Parallel environments share the selected Euler index per batched policy query. The final partial rollout batch contributes only its requested episodes.
-
-**Lightweight regression.** From the repository root, run `python -B -m unittest discover -s env/scripts/tests -v` in an environment with NumPy and PyTorch. The serialized checkpoint round-trip also requires safetensors. The suite uses synthetic weights and inputs and runs on CPU.
+- **层选择方式（对称与非对称）**：
+  - **对称剪枝**：使用 `--keep-layers` 指定递增的 0 起始教师层索引（例如 `--keep-layers 0 6 11 17 --strategy-name uniform_ends_4`）。
+  - **非对称剪枝**：同时指定 `--keep-vlm-layers` 与 `--keep-expert-layers`（例如 `--keep-vlm-layers 0 6 11 17 --keep-expert-layers 0 2 4 6 8 9 11 13 15 17 --strategy-name asym_4_10`）；`prune_forge.py` 会在 `pruning_manifest.json` 中记录按原始教师层号就近映射的 `expert_to_vlm_kv_map`，评估与训练共用 `ReadOnlyKV` 只读前缀缓存路由。
+- **数据格式**：每条样本 `samples/NNNNNNNN.npz` 保存查询/回合/环境编号、控制步、去噪步索引、双路 224×224 uint8 RGB 图像、14 维状态、文本指令、Euler 时间 `t` 与更新前完整 `x_t`（形状 `50×32`）；对应标签保存 `sample_id` 与 float32 `v_target`（形状 `50×32`）。清单 `manifest.json` 记录运行 ID 与资产 SHA-256 指纹，仅在完整落盘后写出。
+- **轻量 CPU 回归测试**：在仓库根目录运行 `JAX_PLATFORMS=cpu PYTHONPATH=env/model_src:env/scripts "$VENV_PYTHON" -B -m unittest discover -s env/scripts/tests -v`（全部 44 项单测使用合成权重在 CPU 上运行，数秒完成）。
 
 ---
 
-## Train a student on a labeled OPD batch
+## 在带标注数据上训练学生模型
 
-Use the student checkpoint that collected the samples. The command below makes ten optimizer updates on the 40-record, single-episode example above. The effective batch is four, accumulated one observation at a time.
+使用采集该批样本的同一学生检查点进行参数更新：
 
 ```bash
 source env/local.env
 OUT="$WORK_DIR/opd_runs/first"
 "$VENV_PYTHON" env/scripts/train_opd.py \
-  --student "$WORK_DIR/checkpoints/first12" --samples "$OUT/samples" --labels "$OUT/labels" \
-  --output "$OUT/trained" --steps 10 --batch-size 4 --seed 34123 \
-  --lr 0.00001 --clip-norm 1 --device cuda:0
+  --student "$WORK_DIR/checkpoints/sleb_v_6" --samples "$OUT/samples" --labels "$OUT/labels" \
+  --output "$OUT/trained" --steps 50 --batch-size 16 --seed 34101 \
+  --optimizer adamw --lr 5e-5 --lr-schedule cosine \
+  --warmup-steps 20 --schedule-total-steps 500 --min-lr-ratio 0.1 \
+  --clip-norm 1.0 --device cuda:0
 ```
 
-The loss matches the teacher velocity at the recorded student flow state over all 50 positions and the first seven action channels. Training reuses inference preprocessing and disables dropout. The optimizer updates FP32 master parameters with `--optimizer {adafactor,adamw}` (default `adafactor`) and `--lr-schedule {constant,cosine}` (with `--warmup-steps`, `--schedule-total-steps`, and `--min-lr-ratio`). Optional intermediate-layer feature distillation (LIMoE output + source-matched action expert anchors) is enabled via `label_opd.py --save-aux-features` and `train_opd.py --aux-limoe-weight / --aux-expert-weight`, with `--aux-schedule {constant,linear_decay}` (`--aux-hold-steps`, `--aux-decay-end-steps`). The vision encoder and vocabulary parameters stay frozen. A seeded shuffle covers the data without replacement in each pass.
+- **训练目标与优化器**：在全部 50 个动作步的前 7 个有效动作通道计算流速度均方误差，复用推理预处理并关闭 Dropout，冻结视觉编码器与词表嵌入层。使用 FP32 主参数更新可训练权重，支持 `--optimizer {adafactor,adamw}`（默认 `adafactor`）与 `--lr-schedule {constant,cosine}`（含 `--warmup-steps`、`--schedule-total-steps`、`--min-lr-ratio`）。
+- **可选中间层特征对齐与动态衰减**：在 `label_opd.py` 开启 `--save-aux-features` 缓存教师 LIMoE 与动作专家特征后，可在 `train_opd.py` 启用 `--aux-limoe-weight`（如 `0.05`）与 `--aux-expert-weight`（如 `0.02`），并支持 `--aux-schedule {constant,linear_decay}`（配合 `--aux-hold-steps` 与 `--aux-decay-end-steps` 实现前期保持约束、后期线性衰减至零）。
+- **断点续训与多轮迭代**：训练输出 `$OUT/trained/checkpoint` 可直接用于闭环评估与下一轮采样；同目录 `training_state.pt` 保存优化器与调度状态，下一轮将 `--student` 指向新检查点并附加 `--resume` 即可无缝继承状态。
 
-The standard evaluation and collection commands accept `$OUT/trained/checkpoint`. The adjacent `training_state.pt` stores the optimizer state. To continue, point `--student` to that checkpoint, add `--resume`, choose a new output directory and supply the number of additional steps. With the same capture, reuse the original optimizer settings and shuffle seed. For a new OPD round, first collect fresh trajectories with that checkpoint and label them with the frozen teacher.
+---
 
-## Main experiment scripts (SLEB-V & Asymmetric Pruning)
+## 主实验脚本（基线复现、SLEB-V 与非对称剪枝）
 
-1. **Method 1 — SLEB-V iterative greedy layer selection** (`env/scripts/select_layers_sleb.py`): selects paired layers on a stratified calibration capture by iteratively removing the layer with the smallest velocity-MSE increase, writes per-round layer sensitivity diagnostics to JSON, and optionally exports the pruned student directly:
+1. **方法一（SLEB-V）逐层贪心选层脚本**（`env/scripts/select_layers_sleb.py`）：在按去噪步与高/低接触力分层的校准集上，逐轮试删剩余各层并移除导致速度场 MSE 增量最小的层，输出首轮单层敏感度与完整迭代日志 JSON，并支持 `--export-student` 直接导出剪枝学生：
+
 ```bash
 source env/local.env
 "$VENV_PYTHON" env/scripts/select_layers_sleb.py \
@@ -223,10 +223,11 @@ source env/local.env
   --export-student "$WORK_DIR/checkpoints/sleb_v_6"
 ```
 
-2. **Unified closed-loop multi-round OPD runner** (`env/scripts/run_opd_experiment.py`): orchestrates pruning, 10 rounds of on-policy rollout capture (8 episodes/round), frozen teacher labeling, OPD training (50 steps/round, effective batch 16), and isolated 100-episode evaluation. Built-in presets cover baseline reproduction (`baseline_12`, `baseline_6`), Method 1 (`sleb_v_6`, or pass `--sleb-report`), and Method 2 (`asym_4_10`):
+2. **统一闭环多轮 OPD 主实验脚本**（`env/scripts/run_opd_experiment.py`）：自动串联模型剪枝、10 轮在线采样（每轮 8 回合）、冻结教师打标、OPD 更新（每轮 50 步、有效批量 16）与隔离 100 回合闭环评测。内置 4 个预设对应基线复现（`baseline_12`、`baseline_6`）、方法一（`sleb_v_6`，也支持 `--sleb-report` 直接读取选层结果）与方法二（`asym_4_10`）：
+
 ```bash
 source env/local.env
-# Preview commands without executing (--dry-run), or remove --dry-run to execute:
+# 加 --dry-run 可先预览全部命令，去掉 --dry-run 即正式执行：
 "$VENV_PYTHON" env/scripts/run_opd_experiment.py \
   --preset sleb_v_6 --teacher "$TEACHER_CKPT_DIR" \
   --output-dir "$WORK_DIR/opd_runs/sleb_v_6" --eval-at-rounds 2 4 10 --dry-run
@@ -236,8 +237,10 @@ source env/local.env
   --output-dir "$WORK_DIR/opd_runs/asym_4_10" --eval-at-rounds 2 4 10 --dry-run
 ```
 
-## Key Runtime Notes
+---
 
-- **Why `bootstrap.py` is mandatory**: Isaac Sim 5.1.0 bundles its own CUDA/PyTorch extensions inside Kit. Importing `torch`, `torchvision`, `numpy`, and `gymnasium` before `AppLauncher` prevents ABI/version conflicts.
-- **Why `JAX_PLATFORMS=cpu` is set**: `openpi.training.config` imports JAX/Flax dataclasses for config/schema definitions, while all actual policy inference and distillation run on PyTorch CUDA. Forcing JAX to CPU avoids GPU memory pre-allocation conflicts with Isaac Sim PhysX/RTX.
-- **Image augmentation warning for downstream distillation**: When training students with `openpi`'s `preprocess_observation_pytorch(..., train=True)`, random crop/rotation/color jitter is applied by default. Disable image augmentation if replicating clean on-policy velocity matching.
+## 关键运行注意事项
+
+- **为什么必须通过 `bootstrap.py` 启动仿真脚本**：Isaac Sim 5.1.0 内置了自有版本的 CUDA/PyTorch 扩展；在加载 `AppLauncher` 之前先导入虚拟环境的 `torch`、`torchvision`、`numpy` 与 `gymnasium`，可避免动态库 ABI 与版本冲突。
+- **为什么需要设置 `JAX_PLATFORMS=cpu`**：`openpi.training.config` 仅借助 JAX/Flax dataclass 定义配置结构，实际策略推理与蒸馏全部在 PyTorch CUDA 上执行；将 JAX 限制在 CPU 可避免与 Isaac Sim PhysX/RTX 争抢显存。
+- **图像数据增强说明**：若使用 `openpi` 的 `preprocess_observation_pytorch(..., train=True)`，默认会启用随机裁剪、旋转与颜色抖动；进行纯在策略速度场匹配蒸馏时，应保持 `train=False`（`train_opd.py` 已默认复用推理预处理）。

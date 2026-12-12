@@ -1,21 +1,44 @@
-# Paired-Depth Pruning with On-Policy Flow-Velocity Distillation (OPD)
+# ForceVLA 深度剪枝与在线策略蒸馏（OPD）
 
-本目录为脱敏后的独立参考包，包含方法伪代码与仿真环境配置说明，不含内部路径、主机信息或私有资产。
+本仓库面向 **IsaacLab Forge PegInsert** 力觉接触操作任务，提供 **ForceVLA** 模型的深度剪枝、学生闭环采样、冻结教师原地打标与在线策略蒸馏（On-Policy Distillation, OPD）的完整可复现实现，涵盖基线复现、**SLEB-V 逐层贪心选层**与**非对称剪枝（`ReadOnlyKV` 路由）**两类探索方法，不含内部路径、主机信息或私有资产。
 
 ## 目录结构
 
-- `opd_pseudocode.txt`：纯文本算法伪代码（不含训练超参数，可直接复制使用）。
-- `environment.md`：脱敏后的 Peg-in-Hole 仿真环境规格与 4 处定制项说明（基于公开 IsaacLab Forge PegInsert）。
-- `env_patch_pseudocode.py`：在原版 IsaacLab 2.3.2 上复现双相机、6-DOF Wrench 与 200 步回合配置的精简参考代码。
-- `env/`：**可直接复现的原版运行环境包**，详见 `env/README.md`：
-  - `env/requirements.txt` 与 `env/verified/pip_freeze_reference.txt`：Python 3.11.9 精确依赖锁定（含 `torch==2.7.1+cu126`、`transformers==4.53.2`）。
-  - `env/isaaclab_overlay/`：针对公开 `IsaacLab v2.3.2` 的 4 文件精确补丁。
-  - `env/model_src/`：脱敏后的 ForceVLA / OpenPI PyTorch 推理代码、配对剪枝深度支持（`transformer_depth`）及 `transformers==4.53.2` 替换补丁。
-  - `env/scripts/`：补丁安装（`apply_patches.sh`）、启动包装（`run_python.sh` / `bootstrap.py`）、环境校验（`check_env.sh`）、ModelScope 教师下载（`download_teacher.py`）与闭环评估（`eval_forge_peginsert.py` / `policy_runtime.py`）。
-  - `env/Dockerfile.example` 与 `env/env.example`：容器构建与环境变量模板。
-- `README.md`：本总览文档（符号定义、算法流程与伪代码）。
+```text
+opd-forge-peginsert/
+├── README.md                          # 项目总览（目录说明、符号定义、算法流程与伪代码）
+├── environment.md                     # Forge PegInsert 仿真环境规格与 4 处定制项说明
+├── env_patch_pseudocode.py            # 在 IsaacLab v2.3.2 上复现双相机、6-DOF 力矩与 200 步回合的参考代码
+├── opd_pseudocode.txt                 # OPD 算法伪代码纯文本参考
+└── env/                               # 完整运行环境与训练/剪枝/评测代码（详见 env/README.md）
+    ├── README.md                      # 中文安装、复现、剪枝、蒸馏与主实验脚本使用指南
+    ├── Dockerfile.example             # 容器构建模板
+    ├── env.example                    # 本地路径与环境变量模板
+    ├── requirements.txt               # Python 3.11.9 精确依赖锁定清单
+    ├── verified/                      # 264 个运行期依赖的完整冻结参考快照
+    ├── isaaclab_overlay/              # 针对 IsaacLab v2.3.2 的 4 文件精确补丁
+    ├── model_src/                     # ForceVLA / OpenPI PyTorch 源码与 transformers 4.53.2 补丁
+    │   └── openpi/models_pytorch/     # 含对称/非对称深度支持与 ReadOnlyKV 前缀缓存路由
+    └── scripts/                       # 全部可执行脚本与单元测试
+        ├── apply_patches.sh           # 一键应用 IsaacLab 与 Transformers 补丁
+        ├── check_env.sh               # 运行环境与补丁一致性自检
+        ├── run_python.sh / bootstrap.py # Isaac Sim 5.1.0 启动包装（优先锁定虚拟环境 PyTorch）
+        ├── download_teacher.py        # 从 ModelScope 下载公开 18 层教师模型与分词器
+        ├── policy_runtime.py          # 教师/对称学生/非对称学生统一加载与前向推理接口
+        ├── eval_forge_peginsert.py    # 闭环评估与在线流状态采样入口（含 reset_renders=24）
+        ├── prune_forge.py             # 对称配对层剪枝与非对称 VLM/动作专家剪枝导出
+        ├── verify_full_depth.py       # 全 18 层导出零误差数值对齐核验
+        ├── select_layers_sleb.py      # 方法一（SLEB-V）：校准集逐层贪心速度误差选层
+        ├── flow_sampling.py           # 去噪步轮询采样工具
+        ├── label_opd.py               # 冻结 18 层教师单步速度场与中间层特征标注
+        ├── merge_captures.py          # 多轮采样与标注数据合并工具
+        ├── opd_data.py                # 样本/标签配对读取与 SHA-256 指纹校验
+        ├── train_opd.py               # OPD 训练器（Adafactor/AdamW、余弦调度、中间层对齐与动态衰减、续训）
+        ├── run_opd_experiment.py      # 基线复现、SLEB-V 与非对称剪枝统一闭环多轮主实验脚本
+        └── tests/                     # 9 个测试文件、共 44 项 CPU 单元测试
+```
 
-本仓现已提供完整的剪枝与在线策略蒸馏（OPD）实现，包括对称配对层剪枝与非对称 VLM/动作专家深度剪枝（`ReadOnlyKV` 最近层前缀缓存路由）、学生闭环采样、冻结教师速度与中间层特征标注，以及支持 Adafactor/AdamW、余弦学习率调度与动态衰减中间层对齐的 OPD 训练器。教师、仅剪枝学生和蒸馏学生共用同一闭环评估入口。[采样与标注](env/README.md#prepare-a-labeled-opd-batch) · [训练与重载](env/README.md#train-a-student-on-a-labeled-opd-batch)
+详细安装与命令示例请见 [env/README.md](env/README.md)（[剪枝与采样标注](env/README.md#准备带标注的-opd-数据批次) · [OPD 训练与续训](env/README.md#在带标注数据上训练学生模型) · [主实验脚本](env/README.md#主实验脚本基线复现sleb-v-与非对称剪枝)）。
 
 ## 公开教师模型
 
@@ -26,8 +49,8 @@
 
 | 符号 | 含义 |
 |---|---|
-| $v_T, v_S$ | $L$ 层教师策略与剪枝后的 $\|\mathcal{K}\|$ 层学生策略（均为配对 VLM + Flow-Matching 动作专家结构） |
-| $\mathcal{K}$ | 保留的层索引集合（$\mathcal{K} \subset \{0,\dots,L-1\},\; \|\mathcal{K}\| < L$），VLM 主干与动作专家共享同一组层号 |
+| $v_T, v_S$ | $L$ 层教师策略与剪枝后的 $\|\mathcal{K}\|$ 层学生策略（均为 VLM + Flow-Matching 动作专家结构） |
+| $\mathcal{K}$ | 保留的层索引集合（$\mathcal{K} \subset \{0,\dots,L-1\},\; \|\mathcal{K}\| < L$）；对称剪枝时双分支共享 $\mathcal{K}$，非对称剪枝时分别指定 $\mathcal{K}_{\text{VLM}}, \mathcal{K}_{\text{exp}}$ |
 | $\mathcal{E}$ | 交互式控制环境 |
 | $o$ | 策略接收的多模态观测 |
 | $x_t, t$ | 流匹配去噪过程中的中间噪声动作与时间步 $t \in (0, 1]$ |
@@ -37,7 +60,7 @@
 
 ## 核心流程
 
-1. **配对层剪枝（Paired Layer Pruning）**：从教师 $v_T$ 的 VLM 主干与动作专家中同步截取同一组保留层 $\mathcal{K}$ 并重新连续编号，保持视觉编码器不变；训练阶段冻结视觉编码器与词表嵌入层。
+1. **深度剪枝（对称配对剪枝 / SLEB-V / 非对称剪枝）**：从教师 $v_T$ 的视觉语言主干与动作专家中截取保留层并连续重编号，保持视觉编码器不变；非对称剪枝通过 `ReadOnlyKV` 按原始教师层号就近映射共享前缀 KV 缓存；训练阶段冻结视觉编码器与词表嵌入层。
 2. **学生在策略采样与均匀时间步记录**：每轮由当前学生 $v_S$ 在环境 $\mathcal{E}$ 中闭环执行；每次动作块推理按 `query_id mod K_step` 轮询选定一个去噪步，记录学生真实访问到的 $(o, x_t, t)$。
 3. **冻结教师原地打标**：固定教师 $v_T$，在学生采到的 $(o, x_t, t)$ 上直接查询目标速度场 $v_{\text{target}} = \text{StopGrad}(v_T(o, x_t, t))$，全程无需环境奖励或离线专家演示。
 4. **流速度场匹配更新**：在有效动作维度上最小化学生与教师的速度场 MSE，并在多轮之间延续优化器状态：
