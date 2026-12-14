@@ -73,7 +73,8 @@ if [[ -n "$VENV_PYTHON" ]]; then
     models/gemma/configuration_gemma.py \
     models/gemma/modeling_gemma.py \
     models/paligemma/modeling_paligemma.py \
-    models/siglip/modeling_siglip.py; do
+    models/siglip/modeling_siglip.py \
+    models/siglip/check.py; do
     apply_one "$TF_SRC/$rel" "$TF_DIR/$rel" "transformers/$rel"
   done
 else

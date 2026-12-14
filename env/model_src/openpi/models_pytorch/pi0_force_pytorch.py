@@ -21,6 +21,7 @@ import dataclasses
 
 import torch
 import torch.nn.functional as F
+from transformers import DynamicCache
 
 import openpi.models.gemma as _gemma
 from openpi.models_pytorch.limoe_pytorch import LIMoEBlockPytorch
@@ -44,6 +45,30 @@ class Pi0ForcePytorchConfig:
     discrete_state_input: bool = False
     pytorch_compile_mode: str | None = None  # None avoids torch.compile for now; see PI0Pytorch.__init__
     transformer_depth: int | None = None  # paired, physically reduced transformer stacks
+    vlm_depth: int | None = None
+    expert_depth: int | None = None
+    expert_to_vlm_kv_map: tuple[int, ...] | None = None
+
+
+class ReadOnlyKV:
+    """Expose the selected VLM prefix tensors in expert-layer order without copying them."""
+
+    def __init__(self, source, mapping):
+        if not isinstance(source, DynamicCache):
+            raise TypeError(f"Expected patched Gemma to produce DynamicCache, got {type(source)}")
+        self.entries = tuple(source[i] for i in mapping)
+
+    def __len__(self):
+        return len(self.entries)
+
+    def __getitem__(self, index):
+        return self.entries[index]
+
+    def get_seq_length(self, layer_idx=0):
+        return self[layer_idx][0].shape[-2]
+
+    def update(self, *args, **kwargs):
+        raise RuntimeError("Expert attempted to update the read-only prefix KV cache")
 
 
 def make_pytorch_config(jax_model_config) -> Pi0ForcePytorchConfig:
@@ -76,6 +101,11 @@ class Pi0ForcePytorch(PI0Pytorch):
             num_top_k=1,
         )
 
+    def route_past_key_values(self, past_key_values):
+        if self.expert_to_vlm_kv_map is None:
+            return past_key_values
+        return ReadOnlyKV(past_key_values, self.expert_to_vlm_kv_map)
+
     def compute_force_tokens(self, state: torch.Tensor) -> torch.Tensor:
         """state[:, 7:13] (6-dim force reading) -> [b, 1, paligemma_width]."""
         force = state[:, 7:13]
@@ -93,6 +123,10 @@ class Pi0ForcePytorch(PI0Pytorch):
         """Training forward pass; identical to PI0Pytorch.forward but threading the
         force-aware limoe branch through prefix_out before the final action projection.
         """
+        if (self.vlm_depth != self.expert_depth
+                or self.expert_to_vlm_kv_map not in (None, tuple(range(self.vlm_depth)))):
+            raise NotImplementedError("Joint forward requires equal depths and identity KV routing. "
+                                      "Use the cached velocity path for asymmetric OPD training.")
         images, img_masks, lang_tokens, lang_masks, state = self._preprocess_observation(observation, train=True)
 
         if noise is None:
@@ -173,6 +207,7 @@ class Pi0ForcePytorch(PI0Pytorch):
             use_cache=True,
         )
         prefix_out = prefix_out[0]  # [prefix_output, suffix_output(None)] -> prefix_output
+        past_key_values = self.route_past_key_values(past_key_values)
 
         force_tokens = self.compute_force_tokens(state)
         limoe_out = self.limoe(self._fuse_force(prefix_out.to(torch.float32), force_tokens))

@@ -16,7 +16,7 @@ ISAACLAB_PATH="${ISAACLAB_PATH:-}"
 TEACHER_CKPT_DIR="${TEACHER_CKPT_DIR:-}"
 
 echo "=== 1. Python / CUDA / Transformers patch / ForceVLA import ==="
-JAX_PLATFORMS=cpu PYTHONPATH="$ENV_ROOT/model_src:${PYTHONPATH:-}" "$VENV_PYTHON" - <<'PY'
+JAX_PLATFORMS=cpu PYTHONPATH="$ENV_ROOT/model_src:${PYTHONPATH:-}" "$VENV_PYTHON" - "$ENV_ROOT/model_src" <<'PY'
 import pathlib
 import sys
 import torch
@@ -40,12 +40,13 @@ print(f"SciPy:        {scipy.__version__}")
 
 # Verify transformers_replace patch matches installed transformers files.
 tf_dir = pathlib.Path(transformers.__file__).parent
-src_dir = pathlib.Path(sys.path[0]) / "openpi" / "models_pytorch" / "transformers_replace"
+src_dir = pathlib.Path(sys.argv[1]) / "openpi" / "models_pytorch" / "transformers_replace"
 for rel in [
     "models/gemma/configuration_gemma.py",
     "models/gemma/modeling_gemma.py",
     "models/paligemma/modeling_paligemma.py",
     "models/siglip/modeling_siglip.py",
+    "models/siglip/check.py",
 ]:
     if (tf_dir / rel).read_bytes() != (src_dir / rel).read_bytes():
         raise SystemExit(f"ERROR: transformers patch not applied for {rel}. Run scripts/apply_patches.sh")

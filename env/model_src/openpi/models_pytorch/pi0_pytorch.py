@@ -82,6 +82,13 @@ def make_att_2d_masks(pad_masks, att_masks):
     return att_2d_masks & pad_2d_masks
 
 
+def validate_kv_map(mapping, vlm_depth: int, expert_depth: int) -> tuple[int, ...]:
+    if (not isinstance(mapping, (list, tuple)) or len(mapping) != expert_depth
+            or any(type(i) is not int or not 0 <= i < vlm_depth for i in mapping)):
+        raise ValueError(f"expert_to_vlm_kv_map requires {expert_depth} integer indices in 0..{vlm_depth - 1}")
+    return tuple(mapping)
+
+
 class PI0Pytorch(nn.Module):
     def __init__(self, config):
         super().__init__()
@@ -90,12 +97,27 @@ class PI0Pytorch(nn.Module):
 
         paligemma_config = _gemma.get_config(config.paligemma_variant)
         action_expert_config = _gemma.get_config(config.action_expert_variant)
-        depth = getattr(config, "transformer_depth", None)
-        if depth is not None:
-            if type(depth) is not int or not 1 <= depth <= min(paligemma_config.depth, action_expert_config.depth):
-                raise ValueError(f"Invalid paired transformer depth: {depth}")
-            paligemma_config = dataclasses.replace(paligemma_config, depth=depth)
-            action_expert_config = dataclasses.replace(action_expert_config, depth=depth)
+
+        def resolve_depth(name, base_depth):
+            depth = getattr(config, name, None)
+            if depth is None:
+                depth = getattr(config, "transformer_depth", None)
+            if depth is None:
+                return base_depth
+            if type(depth) is not int or not 1 <= depth <= base_depth:
+                raise ValueError(f"{name} must be an integer in 1..{base_depth}, got {depth}")
+            return depth
+
+        self.vlm_depth = resolve_depth("vlm_depth", paligemma_config.depth)
+        self.expert_depth = resolve_depth("expert_depth", action_expert_config.depth)
+        mapping = getattr(config, "expert_to_vlm_kv_map", None)
+        if mapping is None and self.vlm_depth != self.expert_depth:
+            raise ValueError("Unequal VLM and expert depths require expert_to_vlm_kv_map")
+        self.expert_to_vlm_kv_map = (
+            None if mapping is None else validate_kv_map(mapping, self.vlm_depth, self.expert_depth)
+        )
+        paligemma_config = dataclasses.replace(paligemma_config, depth=self.vlm_depth)
+        action_expert_config = dataclasses.replace(action_expert_config, depth=self.expert_depth)
 
         self.paligemma_with_expert = PaliGemmaWithExpertModel(
             paligemma_config,

@@ -52,6 +52,8 @@ parser.add_argument(
     choices=["original", "left_gap", "right_gap", "side_gap"],
     help="Camera extrinsics profile (default 'left_gap').",
 )
+parser.add_argument("--reset-renders", type=int, default=24,
+                    help="RTX renders after each reset before reading the first RGB observation (0 reproduces the legacy setting).")
 parser.add_argument("--num_envs", type=int, default=4, help="Parallel simulation environments per round.")
 parser.add_argument("--num_episodes", type=int, default=12, help="Total episodes (ignored when --start_seeds is set).")
 parser.add_argument("--action_horizon", type=int, default=5, help="Executed actions per policy inference call.")
@@ -68,8 +70,18 @@ parser.add_argument("--env_step_seed", choices=["vary", "fixed"], default="fixed
 parser.add_argument("--video_dir", type=str, default=None, help="Optional directory to save side-by-side MP4 videos.")
 parser.add_argument("--max_videos", type=int, default=2, help="Max success/failure videos each when --video_dir is set.")
 parser.add_argument("--summary_path", type=str, default=None, help="Optional JSON path for evaluation summary.")
+parser.add_argument("--collect-dir", type=pathlib.Path, help="Write policy-visited OPD flow states to a new directory.")
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
+if args_cli.reset_renders < 0:
+    parser.error("--reset-renders must be nonnegative")
+if args_cli.collect_dir is not None:
+    if args_cli.collect_dir.exists() or args_cli.collect_dir.is_symlink():
+        parser.error(f"--collect-dir already exists: {args_cli.collect_dir}")
+    if args_cli.denoise_steps < 1:
+        parser.error("--denoise_steps must be positive")
+    if not 1 <= args_cli.action_horizon <= 50:
+        parser.error("--action_horizon must be in 1..50")
 args_cli.enable_cameras = True
 
 app_launcher = AppLauncher(args_cli)
@@ -230,14 +242,45 @@ def main() -> None:
     if args_cli.start_seeds is not None:
         total_episodes = args_cli.start_seeds * args_cli.repeats * args_cli.num_envs
 
+    writer = None
+    query_id = 0
+    if args_cli.collect_dir is not None:
+        from opd_data import CaptureWriter, capture_pruning_manifest, file_sha256, tokenizer_path
+
+        checkpoint = pathlib.Path(args_cli.checkpoint).resolve()
+        metadata = {
+            key: getattr(args_cli, key)
+            for key in (
+                "config_name", "task", "force_wrapper", "camera_profile", "prompt", "num_envs",
+                "action_horizon", "denoise_steps", "num_steps", "start_seeds", "start_seed_base",
+                "repeats", "env_step_seed", "noise_mode", "noise_seed", "reset_renders",
+            )
+        }
+        weights_sha256 = file_sha256(checkpoint / "model.safetensors")
+        metadata.update(
+            checkpoint=str(checkpoint),
+            student_weights_sha256=weights_sha256,
+            pruning_manifest=capture_pruning_manifest(checkpoint, policy, weights_sha256),
+            norm_stats_sha256=file_sha256(policy.norm_stats_path),
+            tokenizer_sha256=file_sha256(tokenizer_path()),
+            num_episodes=total_episodes,
+            sim_device=sim_device,
+            policy_device=policy_device,
+            camera_resolution=[224, 224],
+        )
+        writer = CaptureWriter(args_cli.collect_dir, denoise_steps=args_cli.denoise_steps, metadata=metadata)
+
     wrapper = FORCE_WRAPPERS[args_cli.force_wrapper]
     env_cfg = parse_env_cfg(args_cli.task, device=sim_device, num_envs=args_cli.num_envs)
     wrapper.apply_to_env_cfg(env_cfg)
 
     if args_cli.num_steps is not None:
         step_dt = env_cfg.decimation * env_cfg.sim.dt
-        env_cfg.episode_length_s = (args_cli.num_steps - 0.5) * step_dt
+        # IsaacLab increments the counter before Factory checks max_episode_length - 1.
+        env_cfg.episode_length_s = (args_cli.num_steps + 0.5) * step_dt
 
+    # Reset physics can move the arm with rendering disabled. Refresh both camera streams before inference.
+    env_cfg.num_rerenders_on_reset = args_cli.reset_renders
     apply_camera_profile(env_cfg, args_cli.camera_profile)
     env_cfg.front_camera.width = env_cfg.front_camera.height = 224
     env_cfg.wrist_camera.width = env_cfg.wrist_camera.height = 224
@@ -252,6 +295,7 @@ def main() -> None:
     num_envs = env.unwrapped.num_envs
     num_rounds = (total_episodes + num_envs - 1) // num_envs
     results: list[bool] = []
+    episode_steps: list[int] = []
     success_vids = 0
     fail_vids = 0
 
@@ -290,10 +334,18 @@ def main() -> None:
                 frames.append(np.concatenate([obs_list[0]["image"], obs_list[0]["wrist_image"]], axis=1))
 
             if chunks is None:
-                action_dicts = policy.infer_batch(obs_list)
+                capture_step = query_id % args_cli.denoise_steps if writer is not None else None
+                action_dicts = policy.infer_batch(obs_list, capture_step=capture_step)
                 chunks = np.stack([np.asarray(d["actions"], dtype=np.float32) for d in action_dicts])
                 if not np.isfinite(chunks).all():
                     raise RuntimeError("Policy produced non-finite actions.")
+                if writer is not None:
+                    for i in range(n_this_round):
+                        writer.append(
+                            obs_list[i], action_dicts[i]["x_t"], action_dicts[i]["t"],
+                            query_id=query_id, episode_id=ep_base + i, env_id=i, step=step,
+                        )
+                    query_id += 1
                 cur_step_in_chunk = 0
 
             action = torch.from_numpy(chunks[:, cur_step_in_chunk]).to(sim_device)
@@ -311,6 +363,7 @@ def main() -> None:
         else:
             round_success = [bool(terminated[i]) and not bool(truncated[i]) for i in range(n_this_round)]
 
+        episode_steps.extend([step] * n_this_round)
         results.extend(round_success)
         sr = sum(results) / len(results)
         flags = " ".join("S" if s else "." for s in round_success)
@@ -329,6 +382,8 @@ def main() -> None:
                 fail_vids += 1
 
     env.close()
+    if writer is not None:
+        writer.finish()
 
     success_rate = sum(results) / len(results) if results else 0.0
     print(f"[eval] Done: {sum(results)}/{len(results)} = {success_rate:.1%}", flush=True)
@@ -340,6 +395,10 @@ def main() -> None:
             "successes": int(sum(results)),
             "success_rate": success_rate,
             "results": [bool(x) for x in results],
+            "episode_steps": episode_steps,
+            "start_seeds": args_cli.start_seeds,
+            "repeats": args_cli.repeats,
+            "env_step_seed": args_cli.env_step_seed,
             "task": args_cli.task,
             "camera_profile": args_cli.camera_profile,
             "force_wrapper": args_cli.force_wrapper,
@@ -353,6 +412,7 @@ def main() -> None:
             "noise_mode": args_cli.noise_mode,
             "noise_seed": args_cli.noise_seed,
             "camera_resolution": [224, 224],
+            "reset_renders": args_cli.reset_renders,
             "batch_model_latency_ms": {
                 "median": float(np.median(times)) if times else None,
                 "p95": float(np.percentile(times, 95)) if times else None,
@@ -367,5 +427,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
-    simulation_app.close()
+    try:
+        main()
+    finally:
+        simulation_app.close()

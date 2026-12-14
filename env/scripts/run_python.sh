@@ -37,6 +37,8 @@ export JAX_PLATFORMS="${JAX_PLATFORMS:-cpu}"
 export OPENPI_DATA_HOME="${OPENPI_DATA_HOME:-$HOME/.cache/openpi}"
 export OMNI_KIT_ALLOW_ROOT="${OMNI_KIT_ALLOW_ROOT:-1}"
 
+# Isaac Sim 5.1 expands both variables while setting up its bundled libraries.
+: "${PYTHONPATH:=}" "${LD_LIBRARY_PATH:=}"
 # shellcheck disable=SC1091
 source "$ISAAC_PATH/setup_python_env.sh"
 
@@ -54,7 +56,7 @@ fi
 
 # Run .py targets through bootstrap.py so venv PyTorch is pinned before Kit modifies sys.path.
 if [[ "$1" == *.py && "$(basename "$1")" != "bootstrap.py" ]]; then
-  exec "$VENV_PYTHON" "$SCRIPT_DIR/bootstrap.py" "$@"
+  exec "$VENV_PYTHON" "$ENV_ROOT/scripts/bootstrap.py" "$@"
 else
   exec "$VENV_PYTHON" "$@"
 fi

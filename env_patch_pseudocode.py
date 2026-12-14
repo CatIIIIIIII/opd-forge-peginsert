@@ -108,7 +108,8 @@ def configure_env_cfg(env_cfg, num_steps: int = 200):
     env_cfg.obs_rand.ft_torque = FT_TORQUE_NOISE_STD
 
     step_dt = env_cfg.decimation * env_cfg.sim.dt  # 8 * (1/120) = 1/15 s
-    env_cfg.episode_length_s = (num_steps - 0.5) * step_dt
+    # Factory terminates at max_episode_length - 1 after the counter is incremented.
+    env_cfg.episode_length_s = (num_steps + 0.5) * step_dt
 
     front_pos, front_rot, wrist_pos, wrist_rot = compute_camera_extrinsics()
     env_cfg.front_camera.offset.pos = front_pos

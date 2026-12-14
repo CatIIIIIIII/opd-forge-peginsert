@@ -60,7 +60,7 @@
   - `state[13]`：保留位（置 `0.0`）
 
 ### (4) 回合长度与策略交互超参
-- **回合长度**：通过 `episode_length_s = (200 - 0.5) * (decimation * sim.dt)` 将每回合步数从原版默认 150 步调整为 **200 步**（无提前终止，回合结束时读取 `ep_succeeded` 判定成功）。
+- **回合长度**按 200 个实际控制步配置。IsaacLab v2.3.2 先递增计数器，Factory 在 `ceil(episode_length_s / step_dt) - 1` 步超时。入口因此使用 `episode_length_s = (200 + 0.5) * step_dt`，回合结束时记录成功标记和实际步数。参考包原先的 `-0.5` 按该计数顺序对应 199 步。[上游计数顺序](https://github.com/isaac-sim/IsaacLab/blob/v2.3.2/source/isaaclab/isaaclab/envs/direct_rl_env.py) · [Factory 超时判据](env/isaaclab_overlay/source/isaaclab_tasks/isaaclab_tasks/direct/factory/factory_env.py)
 - **动作空间**：7 维（前 3 维相对位置目标，中 3 维姿态目标，第 7 维任务状态量；有效维度 `d_act = 7`）。
 - **动作块与去噪步数**：`action_horizon = 5`（每次推理连续执行 5 步），`denoise_steps = 5`。
 
