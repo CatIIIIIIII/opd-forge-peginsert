@@ -23,7 +23,7 @@
 | PyTorch / CUDA | `torch==2.7.1+cu126`、`torchvision==0.22.1+cu126` |
 | Transformers | `transformers==4.53.2` + `model_src/openpi/models_pytorch/transformers_replace/`（5 个文件） |
 | 关键依赖 | `safetensors==0.5.3`、`numpy==1.26.4`、`gymnasium==0.29.1`、`scipy==1.15.3`、`jax==0.5.3`、`flax==0.10.2`（`JAX_PLATFORMS=cpu`） |
-| 公开教师权重 | ModelScope `nwang227/forcevla-forge-peginsert-teacher`（`Pi0GuidanceConcatConfig`，18 层，6-DOF 力/力矩输入） |
+| 公开教师权重 | ModelScope `nwang227/forcevla-forge-peginsert-teacher`（已更新为 Now 纯视觉 18 层原生 `PI0Pytorch` 合并权重，`2.5 mm XY + Z ±1.0 mm` 闭环 `93.8%`；详见 `../environment.md` 与 `../scene_changes.html`） |
 
 ---
 
@@ -94,7 +94,7 @@ bash scripts/apply_patches.sh --venv-python "$VENV_PYTHON" --isaaclab-dir "$ISAA
    - `direct/forge/forge_env.py`：增加前视/腕部 `TiledCamera` 渲染，计算并暴露 6 维力/力矩观测 `env.unwrapped.noisy_torque`，支持通过 `FORGE_TABLE_USD_PATH` 指定离线桌面 USD 路径。
    - `direct/forge/forge_env_cfg.py`：配置力觉噪声（`ft_force=0.25`、`ft_torque=0.18`）、224×224 双相机参数，以及 `render_interval=decimation`、`scene.clone_in_fabric=False`。
 
-### 5. 下载公开 18 层 ForceVLA 教师检查点
+### 5. 下载公开 18 层教师检查点
 
 ```bash
 "$VENV_PYTHON" scripts/download_teacher.py \
@@ -102,7 +102,7 @@ bash scripts/apply_patches.sh --venv-python "$VENV_PYTHON" --isaaclab-dir "$ISAA
   --prefetch_tokenizer
 ```
 
-该命令从 ModelScope 下载 `nwang227/forcevla-forge-peginsert-teacher`（`model.safetensors` 约 14.2 GB、`config.json` 与归一化统计文件 `assets/forge_peg_insert_wrench/norm_stats.json`），并预缓存 `paligemma_tokenizer.model`（约 4.3 MB）至 `$OPENPI_DATA_HOME/big_vision/`。
+该命令从 ModelScope 下载 `nwang227/forcevla-forge-peginsert-teacher`（`model.safetensors` 约 13.0 GiB 原生 `PI0Pytorch` 合并权重、`config.json` 与归一化统计文件 `norm_stats.json`），并预缓存 `paligemma_tokenizer.model`（约 4.3 MB）至 `$OPENPI_DATA_HOME/big_vision/`。
 
 > **离线场景资产说明**：首次启动仿真时，Isaac Sim 会从 `ISAAC_NUCLEUS_DIR` / `ISAACLAB_NUCLEUS_DIR` 拉取公开 Forge/Factory USD 资产（`factory_peg_8mm.usd`、`factory_hole_8mm.usd`、`franka_mimic.usd`、`table_instanceable.usd`）。如需离线本地镜像，可通过 `--kit_args` 指定资产根目录，或在 `local.env` 设置 `FORGE_TABLE_USD_PATH`。
 

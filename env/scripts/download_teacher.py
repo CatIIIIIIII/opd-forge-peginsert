@@ -1,4 +1,4 @@
-"""Download the public 18-layer ForceVLA Forge PegInsert teacher checkpoint from ModelScope.
+"""Download the public 18-layer pure-vision PI0Pytorch Forge PegInsert teacher checkpoint from ModelScope.
 
 Usage:
     python scripts/download_teacher.py --output_dir "$TEACHER_CKPT_DIR"
@@ -15,12 +15,12 @@ DEFAULT_REPO_ID = "nwang227/forcevla-forge-peginsert-teacher"
 REQUIRED_FILES = (
     "model.safetensors",
     "config.json",
-    "assets/forge_peg_insert_wrench/norm_stats.json",
+    "norm_stats.json",
 )
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Download the public ForceVLA Forge PegInsert teacher.")
+    parser = argparse.ArgumentParser(description="Download the public pure-vision Forge PegInsert teacher.")
     parser.add_argument("--repo_id", type=str, default=DEFAULT_REPO_ID, help="Public ModelScope model repo ID.")
     parser.add_argument(
         "--output_dir",

@@ -1,14 +1,15 @@
-# ForceVLA 深度剪枝与在线策略蒸馏（OPD）
+# Peg-in-Hole 深度剪枝与在线策略蒸馏（OPD）
 
-本仓库面向 **IsaacLab Forge PegInsert** 力觉接触操作任务，提供 **ForceVLA** 模型的深度剪枝、学生闭环采样、冻结教师原地打标与在线策略蒸馏（On-Policy Distillation, OPD）的完整可复现实现，涵盖基线复现、**SLEB-V 逐层贪心选层**与**非对称剪枝（`ReadOnlyKV` 路由）**两类探索方法，不含内部路径、主机信息或私有资产。
+本仓库面向 **IsaacLab Forge PegInsert** 精密插销任务，提供最新**纯视觉全空间 3D 粗锚点环境设定（Before → Now）**、交互式场景演进可视化（`scene_changes.html`），以及深度剪枝、学生闭环采样、冻结教师原地打标与在线策略蒸馏（On-Policy Distillation, OPD）的完整可复现实现（含基线复现、**SLEB-V 逐层贪心选层**与**非对称剪枝 `ReadOnlyKV` 路由**），不含内部路径、主机信息或私有资产。
 
 ## 目录结构
 
 ```text
 opd-forge-peginsert/
-├── README.md                          # 项目总览（目录说明、符号定义、算法流程与伪代码）
-├── environment.md                     # Forge PegInsert 仿真环境规格与 4 处定制项说明
-├── env_patch_pseudocode.py            # 在 IsaacLab v2.3.2 上复现双相机、6-DOF 力矩与 200 步回合的参考代码
+├── README.md                          # 项目总览（最新任务设定、目录说明、符号定义与算法伪代码）
+├── scene_changes.html                 # 交互式场景演进可视化（Before → Now，浏览器直接打开）
+├── environment.md                     # 最新纯视觉全空间 3D 粗锚点仿真环境规格与 Before → Now 对照表
+├── env_patch_pseudocode.py            # 在 IsaacLab v2.3.2 上复现双 224×224 相机、3D 粗锚点、8D 状态与 Live-EE 动作的参考代码
 ├── opd_pseudocode.txt                 # OPD 算法伪代码纯文本参考
 └── env/                               # 完整运行环境与训练/剪枝/评测代码（详见 env/README.md）
     ├── README.md                      # 中文安装、复现、剪枝、蒸馏与主实验脚本使用指南
@@ -40,10 +41,17 @@ opd-forge-peginsert/
 
 详细安装与命令示例请见 [env/README.md](env/README.md)（[剪枝与采样标注](env/README.md#准备带标注的-opd-数据批次) · [OPD 训练与续训](env/README.md#在带标注数据上训练学生模型) · [主实验脚本](env/README.md#主实验脚本基线复现sleb-v-与非对称剪枝)）。
 
+## 最新任务设定摘要（Now：纯视觉全空间 3D 粗锚点）
+
+- **工作空间与场景变化**（交互演示见 [`scene_changes.html`](scene_changes.html)）：从 Before 的 `10 × 10 cm`（距孔 4.7 cm 起始）扩展至 Now 的全桌面 **`0.40 × 0.84 m`（33.6× 面积）**（`x ∈ [0.28, 0.68] m`，`y ∈ [-0.42, +0.42] m`）+ 固定 **Common Home 公共起始位**（不泄露目标位置），`768 / 64 / 64` 空间网格单元严格隔离划分。
+- **模态与相机**：**纯视觉、零力/力矩（`force_inputs = false`）**；沿用 `left_gap` 前视 + `wrist` 腕部双 `224 × 224` RGB 相机（无顶部/高清相机）。
+- **防泄露 3D 粗锚点与闭环成功率**：仅向状态输入加噪粗锚点 `mouth_noisy = mouth + noise_3d`（训练 `15%` clean + `85%` `XY R ≤ 6 mm, Z ±3 mm`）；闭环评测采用 **`2.5 mm XY + Z ±1.0 mm`**（为 Before `σ = 1.0 mm` 的 2×），纯视觉闭环成功率 **`93.8%` (`60/64`)**（无噪参考 `96.9%`，`62/64`）。
+- **接口与控制**：`8D` 状态 `[p_ee - mouth_noisy (3), hemisphere-aligned q_ee (4), progress min(t/340, 1.0) (1)]`；`7D` Live-EE 查询锚定动作块（`H = 50`，`exec_steps = 5`，`denoise_steps = 5`，`(50, 7)` 分步长各向同性 XY 标准化）；`400` 控制步（15 Hz），固定阻抗增益 `(720, 700, 55)`；文本指令 `"insert the peg into the hole"`。
+
 ## 公开教师模型
 
-- **ModelScope 公开仓库**：`nwang227/forcevla-forge-peginsert-teacher`（18 层 ForceVLA 教师权重 `model.safetensors`、`config.json` 与归一化统计量 `assets/forge_peg_insert_wrench/norm_stats.json`，不含训练超参数）。
-- 可直接使用 `env/scripts/download_teacher.py` 下载，并通过 `env/scripts/eval_forge_peginsert.py` 验证闭环成功率。
+- **ModelScope 公开仓库**：`nwang227/forcevla-forge-peginsert-teacher`（已更新为上述 **Now 纯视觉全空间 3D 粗锚点 18 层原生 `PI0Pytorch` 合并权重**：`model.safetensors`、`config.json`、`norm_stats.json`，不含训练超参数）。
+- 可直接使用 `env/scripts/download_teacher.py` 一键下载并校验完整性。
 
 ## 符号说明
 

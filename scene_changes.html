@@ -1,0 +1,766 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Peg-in-Hole Environment Evolution: Before → Now (Pure Vision · 3D Noisy Anchor)</title>
+<style>
+  :root {
+    --bg: #0f141c;
+    --panel: #161d28;
+    --panel-2: #1c2533;
+    --border: #2a3648;
+    --text: #e8eef7;
+    --muted: #93a3b8;
+    --accent: #38bdf8;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --red: #f87171;
+    --purple: #a78bfa;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    line-height: 1.5;
+  }
+  .container { max-width: 1280px; margin: 0 auto; }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 16px;
+    padding-bottom: 18px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 22px;
+  }
+  h1 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -0.01em; }
+  .subtitle { color: var(--muted); font-size: 14px; margin-top: 6px; }
+  .badges { display: flex; flex-wrap: wrap; gap: 8px; }
+  .badge {
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    color: var(--text);
+  }
+  .badge.accent { border-color: rgba(56,189,248,0.45); color: var(--accent); }
+  .badge.green  { border-color: rgba(52,211,153,0.45); color: var(--green); }
+  .badge.amber  { border-color: rgba(251,191,36,0.45); color: var(--amber); }
+
+  .grid-2 {
+    display: grid;
+    grid-template-columns: 1.2fr 1fr;
+    gap: 18px;
+    margin-bottom: 18px;
+  }
+  @media (max-width: 980px) { .grid-2 { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px;
+  }
+  .card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+  .card-title { font-size: 16px; font-weight: 700; margin: 0; }
+  .card-sub { font-size: 12.5px; color: var(--muted); margin: 2px 0 0 0; }
+
+  .controls { display: flex; flex-wrap: wrap; gap: 6px; }
+  button {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px 11px;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active {
+    background: rgba(56,189,248,0.16);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  button.green-btn.active {
+    background: rgba(52,211,153,0.16);
+    border-color: var(--green);
+    color: var(--green);
+  }
+  button.purple-btn.active {
+    background: rgba(167,139,250,0.16);
+    border-color: var(--purple);
+    color: var(--purple);
+  }
+
+  canvas {
+    width: 100%;
+    height: auto;
+    display: block;
+    background: #0b1017;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    margin-top: 10px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .leg-item { display: inline-flex; align-items: center; gap: 6px; }
+  .swatch { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+
+  .stats-row {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+    margin-top: 12px;
+  }
+  @media (max-width: 640px) { .stats-row { grid-template-columns: repeat(2, 1fr); } }
+  .stat {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+  }
+  .stat-k { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .stat-v { font-size: 17px; font-weight: 700; margin-top: 2px; }
+
+  .bar-group { margin-top: 14px; display: flex; flex-direction: column; gap: 11px; }
+  .bar-row { display: grid; grid-template-columns: 165px 1fr 120px; align-items: center; gap: 10px; font-size: 13px; }
+  @media (max-width: 640px) { .bar-row { grid-template-columns: 135px 1fr 95px; font-size: 12px; } }
+  .bar-track {
+    height: 22px;
+    background: #0b1017;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+    position: relative;
+  }
+  .bar-fill {
+    height: 100%;
+    border-radius: 5px;
+    transition: width 0.35s ease;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    margin-top: 8px;
+  }
+  th, td {
+    text-align: left;
+    padding: 9px 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  th {
+    color: var(--muted);
+    font-size: 11.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    background: var(--panel-2);
+  }
+  tr:last-child td { border-bottom: none; }
+  .hi { color: var(--green); font-weight: 600; }
+  .dim { color: var(--muted); }
+  code {
+    background: rgba(255,255,255,0.06);
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+  }
+  footer {
+    margin-top: 20px;
+    color: var(--muted);
+    font-size: 12px;
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div>
+      <h1>Peg-in-Hole Scene &amp; Setting Evolution (Before → Now)</h1>
+      <div class="subtitle">Desensitized interactive visualization of workspace expansion, Common-Home reset, pure-vision 3D coarse anchor noise (<code>2.5 mm XY + Z ±1.0 mm</code>), and 45-step wrist alignment.</div>
+    </div>
+    <div class="badges">
+      <span class="badge accent">33.6× Workspace (40×84 cm)</span>
+      <span class="badge green">Pure Vision · Zero Force</span>
+      <span class="badge amber">3D Coarse Anchor (2.5 mm + Z ±1.0 mm)</span>
+    </div>
+  </header>
+
+  <div class="grid-2">
+    <!-- PANEL 1: WORKSPACE & COMMON HOME SCENE MAP -->
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">1. Top-Down Scene &amp; Workspace Expansion</h2>
+          <p class="card-sub">Click anywhere inside the active workspace to place the socket and inspect the approach trajectory.</p>
+        </div>
+        <div class="controls">
+          <button id="btn-before" class="purple-btn" onclick="setSceneMode('before')">Before (10×10 cm)</button>
+          <button id="btn-now" class="active" onclick="setSceneMode('now')">Now (40×84 cm + Home)</button>
+          <button id="btn-anim" onclick="toggleAnim()">Pause</button>
+        </div>
+      </div>
+
+      <canvas id="sceneCanvas" width="700" height="440"></canvas>
+
+      <div class="legend">
+        <span class="leg-item"><span class="swatch" style="background:#a78bfa"></span>Before (10×10 cm local box)</span>
+        <span class="leg-item"><span class="swatch" style="background:#38bdf8"></span>Now (40×84 cm full table, 33.6×)</span>
+        <span class="leg-item"><span class="swatch" style="background:#fbbf24"></span>Common Home start</span>
+        <span class="leg-item"><span class="swatch" style="background:#f87171"></span>Noisy anchor <code>mouth_noisy</code></span>
+        <span class="leg-item"><span class="swatch" style="background:#34d399"></span>True socket + wrist-aligned insertion</span>
+      </div>
+
+      <div class="stats-row">
+        <div class="stat"><div class="stat-k">Active Area</div><div class="stat-v" id="st-area">3,360 cm² (33.6×)</div></div>
+        <div class="stat"><div class="stat-k">Approach Span</div><div class="stat-v" id="st-span">202–562 mm</div></div>
+        <div class="stat"><div class="stat-k">Episode Budget</div><div class="stat-v" id="st-steps">400 steps</div></div>
+        <div class="stat"><div class="stat-k">Force Input</div><div class="stat-v" id="st-force" style="color:var(--green)">None (Pure RGB)</div></div>
+      </div>
+    </div>
+
+    <!-- PANEL 2: 3D COARSE ANCHOR NOISE & WRIST ALIGNMENT -->
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">2. 3D Target Noise vs. Hole Size</h2>
+          <p class="card-sub">True-to-scale comparison of the 8 mm hole (1.8 mm rim bevel) against the <code>2.5 mm XY + Z ±1.0 mm</code> target noise.</p>
+        </div>
+        <div class="controls">
+          <button id="n-before" class="purple-btn" onclick="setNoisePreset('before')">Before (σ=1.0 mm)</button>
+          <button id="n-now" class="green-btn active" onclick="setNoisePreset('now')">Now (2.5 mm + Z ±1.0 mm)</button>
+          <button onclick="resampleNoise()">Resample</button>
+        </div>
+      </div>
+
+      <canvas id="noiseCanvas" width="560" height="330"></canvas>
+
+      <div class="stats-row" style="grid-template-columns: repeat(3, 1fr);">
+        <div class="stat"><div class="stat-k">XY / Z Noise</div><div class="stat-v" id="ns-mag">2.5 / ±1.0 mm</div></div>
+        <div class="stat"><div class="stat-k">vs Before</div><div class="stat-v" id="ns-mult" style="color:var(--accent)">2.0×</div></div>
+        <div class="stat"><div class="stat-k">Closed-Loop</div><div class="stat-v" id="ns-rate" style="color:var(--green)">93.8% (60/64)</div></div>
+      </div>
+
+      <div class="bar-group">
+        <div style="font-size:12px;color:var(--muted);margin-top:4px;">Held-Out Disjoint Grid (<code>64</code> test cells) Pure-Vision Closed-Loop Success:</div>
+        <div class="bar-row">
+          <span><strong>2.5 mm + Z ±1.0 mm</strong></span>
+          <div class="bar-track">
+            <div class="bar-fill" style="width:93.8%;background:var(--green)"></div>
+          </div>
+          <span><strong style="color:var(--green)">93.8%</strong> <span class="dim">(60/64)</span></span>
+        </div>
+        <div class="bar-row">
+          <span>Clean anchor (0 mm)</span>
+          <div class="bar-track">
+            <div class="bar-fill" style="width:96.9%;background:var(--accent)"></div>
+          </div>
+          <span><strong>96.9%</strong> <span class="dim">(62/64)</span></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- PANEL 3: BEFORE -> NOW DIFF TABLE -->
+  <div class="card">
+    <div class="card-head">
+      <div>
+        <h2 class="card-title">3. Scene &amp; Policy Interface Changes (Before → Now)</h2>
+        <p class="card-sub">Standard NVIDIA Factory 8 mm Peg/Hole assets and dual <code>224×224</code> <code>left_gap</code> + <code>wrist</code> cameras remain unchanged.</p>
+      </div>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:20%">Component</th>
+          <th style="width:36%">Before</th>
+          <th style="width:44%">Now</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Workspace &amp; Reset</strong></td>
+          <td class="dim"><code>10 × 10 cm</code> local box (<code>±5 cm</code>); hand spawns 4.7 cm directly above socket</td>
+          <td class="hi">Full table <code>40 × 84 cm</code> (33.6× area) + fixed Common Home start (<code>202–562 mm</code> approach); disjoint 768/64/64 grid cells</td>
+        </tr>
+        <tr>
+          <td><strong>Cameras</strong></td>
+          <td><code>left_gap</code> front + <code>wrist</code> (<code>224×224</code> RGB)</td>
+          <td class="hi">Unchanged <code>left_gap</code> + <code>wrist</code> (<code>224×224</code> RGB; no overhead or HD camera)</td>
+        </tr>
+        <tr>
+          <td><strong>Force / Torque</strong></td>
+          <td class="dim">6-DOF Wrench (<code>ft_force=0.25, ft_torque=0.18</code>)</td>
+          <td class="hi">Pure vision · ZERO force/torque (<code>force_inputs = false</code>)</td>
+        </tr>
+        <tr>
+          <td><strong>Target Anchor Noise</strong></td>
+          <td class="dim"><code>σ = [1, 1, 1] mm</code> Gaussian (mean XY 1.25 mm, |Z| 0.80 mm)</td>
+          <td class="hi">3D coarse anchor <code>mouth_noisy</code>: eval <code>2.5 mm XY + Z ±1.0 mm</code> (2× Before, <code>93.8%</code> pure vision; train <code>R ≤ 6 mm, Z ±3 mm</code>)</td>
+        </tr>
+        <tr>
+          <td><strong>State Vector</strong></td>
+          <td class="dim"><code>14D</code> (rel pos + quat + 6D wrench + pad)</td>
+          <td class="hi"><code>8D</code>: <code>[p_ee - mouth_noisy (3), hemi-q_ee (4), progress min(t/340, 1) (1)]</code></td>
+        </tr>
+        <tr>
+          <td><strong>Action Space &amp; Norm</strong></td>
+          <td class="dim">Global scalar Z-score (<code>H=50, exec=5</code>)</td>
+          <td class="hi">Live-EE query-anchored <code>7D</code> + <code>(50, 7)</code> per-horizon-step isotropic-XY norm (<code>h=0: 2.2 mm → h=49: 69 mm</code>)</td>
+        </tr>
+        <tr>
+          <td><strong>Episode &amp; Controller</strong></td>
+          <td class="dim">200 steps (15 Hz)</td>
+          <td class="hi">400 steps (15 Hz), fixed OSC gains <code>(720, 700, 55)</code>, 45-step 3D wrist alignment window (<code>t=190..234</code>)</td>
+        </tr>
+        <tr>
+          <td><strong>Policy Backbone</strong></td>
+          <td class="dim">ForceVLA (<code>Pi0ForceConcatPytorch</code>)</td>
+          <td class="hi">Native OpenPI <code>π0</code> (<code>lerobot/pi0_base</code>, <code>PI0Pytorch</code>, zero force head; prompt <code>"insert the peg into the hole"</code>)</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <footer>
+    Desensitized reference visualization for IsaacLab Forge PegInsert (BSD-3-Clause upstream assets). Contains no internal hostnames, paths, or training hyperparameters.
+  </footer>
+</div>
+
+<script>
+const sceneCanvas = document.getElementById('sceneCanvas');
+const sctx = sceneCanvas.getContext('2d');
+const noiseCanvas = document.getElementById('noiseCanvas');
+const nctx = noiseCanvas.getContext('2d');
+
+let sceneMode = 'now';
+let animRunning = true;
+let animT = 0;
+
+// Socket position in robot-base meters (x in [0.28, 0.68], y in [-0.42, 0.42])
+let sockX = 0.54;
+let sockY = 0.24;
+
+// Noise preset state
+let noisePreset = 'now';
+let noiseAngle = 0.65;
+let noiseSignZ = 1;
+const PRESETS = {
+  before: { rxy: 1.25, z: 0.8, label: 'σ=1.0 mm (mean 1.25)', mult: '1.0× (Before)', rate: '6-DOF Wrench', color: '#a78bfa' },
+  now:    { rxy: 2.5,  z: 1.0, label: '2.5 / ±1.0 mm',        mult: '2.0× Before',   rate: '93.8% (60/64)', color: '#34d399' }
+};
+
+// Map robot-base (x, y) to canvas pixels:
+// Horizontal axis = Y (-0.52 .. +0.52 m), Vertical axis = X (0.00 at top -> 0.80 at bottom)
+function m2px(x, y) {
+  const padX = 56, padY = 36;
+  const w = sceneCanvas.width - 2 * padX;
+  const h = sceneCanvas.height - 2 * padY;
+  const px = padX + ((y + 0.52) / 1.04) * w;
+  const py = padY + (x / 0.80) * h;
+  return [px, py];
+}
+function px2m(px, py) {
+  const padX = 56, padY = 36;
+  const w = sceneCanvas.width - 2 * padX;
+  const h = sceneCanvas.height - 2 * padY;
+  const y = ((px - padX) / w) * 1.04 - 0.52;
+  const x = ((py - padY) / h) * 0.80;
+  return [x, y];
+}
+
+sceneCanvas.addEventListener('click', (ev) => {
+  const rect = sceneCanvas.getBoundingClientRect();
+  const px = (ev.clientX - rect.left) * (sceneCanvas.width / rect.width);
+  const py = (ev.clientY - rect.top) * (sceneCanvas.height / rect.height);
+  const [x, y] = px2m(px, py);
+  if (sceneMode === 'before') {
+    sockX = Math.max(0.55, Math.min(0.65, x));
+    sockY = Math.max(-0.05, Math.min(0.05, y));
+  } else {
+    sockX = Math.max(0.28, Math.min(0.68, x));
+    sockY = Math.max(-0.42, Math.min(0.42, y));
+  }
+  animT = 0;
+});
+
+function setSceneMode(mode) {
+  sceneMode = mode;
+  document.getElementById('btn-before').classList.toggle('active', mode === 'before');
+  document.getElementById('btn-now').classList.toggle('active', mode === 'now');
+  if (mode === 'before') {
+    sockX = Math.max(0.55, Math.min(0.65, sockX));
+    sockY = Math.max(-0.05, Math.min(0.05, sockY));
+    document.getElementById('st-area').textContent = '100 cm²';
+    document.getElementById('st-span').textContent = '47 mm (above)';
+    document.getElementById('st-steps').textContent = '200 steps';
+    document.getElementById('st-force').textContent = '6-DOF Wrench';
+    document.getElementById('st-force').style.color = '#a78bfa';
+  } else {
+    if (sockX >= 0.55 && sockX <= 0.65 && sockY >= -0.05 && sockY <= 0.05) {
+      sockX = 0.54;
+      sockY = 0.24;
+    }
+    document.getElementById('st-area').textContent = '3,360 cm² (33.6×)';
+    document.getElementById('st-span').textContent = '202–562 mm';
+    document.getElementById('st-steps').textContent = '400 steps';
+    document.getElementById('st-force').textContent = 'None (Pure RGB)';
+    document.getElementById('st-force').style.color = '#34d399';
+  }
+  animT = 0;
+}
+
+function toggleAnim() {
+  animRunning = !animRunning;
+  document.getElementById('btn-anim').textContent = animRunning ? 'Pause' : 'Play';
+}
+
+function setNoisePreset(p) {
+  noisePreset = p;
+  for (const k of ['before', 'now']) {
+    document.getElementById('n-' + k).classList.toggle('active', k === p);
+  }
+  const cfg = PRESETS[p];
+  document.getElementById('ns-mag').textContent = cfg.label;
+  document.getElementById('ns-mult').textContent = cfg.mult;
+  const rEl = document.getElementById('ns-rate');
+  rEl.textContent = cfg.rate;
+  rEl.style.color = cfg.color;
+  drawNoise();
+}
+
+function resampleNoise() {
+  noiseAngle = Math.random() * Math.PI * 2;
+  noiseSignZ = Math.random() < 0.5 ? -1 : 1;
+  drawNoise();
+}
+
+function drawScene() {
+  const ctx = sctx;
+  const W = sceneCanvas.width, H = sceneCanvas.height;
+  ctx.clearRect(0, 0, W, H);
+
+  // Subtle metric grid every 10 cm
+  ctx.strokeStyle = 'rgba(148,163,184,0.09)';
+  ctx.lineWidth = 1;
+  for (let y = -0.5; y <= 0.501; y += 0.1) {
+    const [x1, y1] = m2px(0.0, y);
+    const [x2, y2] = m2px(0.80, y);
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  }
+  for (let x = 0.0; x <= 0.801; x += 0.1) {
+    const [x1, y1] = m2px(x, -0.52);
+    const [x2, y2] = m2px(x, 0.52);
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  }
+
+  // Table outline
+  const [tx0, ty0] = m2px(0.18, -0.48);
+  const [tx1, ty1] = m2px(0.76, 0.48);
+  ctx.fillStyle = '#18202c';
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 1.5;
+  ctx.fillRect(tx0, ty0, tx1 - tx0, ty1 - ty0);
+  ctx.strokeRect(tx0, ty0, tx1 - tx0, ty1 - ty0);
+
+  // Now full workspace (40 x 84 cm: x in [0.28, 0.68], y in [-0.42, +0.42])
+  const [vx0, vy0] = m2px(0.28, -0.42);
+  const [vx1, vy1] = m2px(0.68, 0.42);
+  ctx.fillStyle = sceneMode === 'now' ? 'rgba(56,189,248,0.13)' : 'rgba(56,189,248,0.04)';
+  ctx.strokeStyle = sceneMode === 'now' ? '#38bdf8' : 'rgba(56,189,248,0.35)';
+  ctx.lineWidth = sceneMode === 'now' ? 2 : 1;
+  ctx.fillRect(vx0, vy0, vx1 - vx0, vy1 - vy0);
+  ctx.strokeRect(vx0, vy0, vx1 - vx0, vy1 - vy0);
+
+  ctx.fillStyle = '#38bdf8';
+  ctx.font = '600 11.5px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('Now: 40 × 84 cm Full Workspace', vx0 + 10, vy0 + 18);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = 'rgba(56,189,248,0.85)';
+  ctx.fillText('x ∈ [0.28, 0.68], y ∈ [-0.42, +0.42] m', vx1 - 10, vy0 + 18);
+
+  // Before workspace (10 x 10 cm: x in [0.55, 0.65], y in [-0.05, +0.05])
+  const [ox0, oy0] = m2px(0.55, -0.05);
+  const [ox1, oy1] = m2px(0.65, 0.05);
+  ctx.fillStyle = sceneMode === 'before' ? 'rgba(167,139,250,0.28)' : 'rgba(167,139,250,0.12)';
+  ctx.strokeStyle = '#a78bfa';
+  ctx.lineWidth = sceneMode === 'before' ? 2.2 : 1.3;
+  ctx.fillRect(ox0, oy0, ox1 - ox0, oy1 - oy0);
+  ctx.strokeRect(ox0, oy0, ox1 - ox0, oy1 - oy0);
+  ctx.fillStyle = '#c4b5fd';
+  ctx.font = '600 11px sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillText('Before: 10×10 cm', ox0 - 8, (oy0 + oy1) / 2 + 4);
+
+  // Robot Base & Common Home
+  const [bx, by] = m2px(0.05, 0.0);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.beginPath(); ctx.arc(bx, by, 14, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#0f172a';
+  ctx.font = '700 10px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('BASE', bx, by + 3.5);
+
+  const [hx, hy] = m2px(0.30, 0.0);
+  if (sceneMode === 'now') {
+    ctx.fillStyle = 'rgba(251,191,36,0.22)';
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(hx, hy, 10, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = '600 11px sans-serif';
+    ctx.fillText('Common Home (t=0)', hx, hy - 14);
+  }
+
+  // left_gap Front Camera position
+  const [cx, cy] = m2px(0.78, -0.18);
+  const [ax, ay] = m2px(0.57, 0.0);
+  ctx.strokeStyle = 'rgba(148,163,184,0.35)';
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(ax, ay); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillRect(cx - 10, cy - 6, 20, 12);
+  ctx.font = '600 10.5px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('left_gap cam (224×224)', cx + 15, cy + 4);
+
+  // Socket & Noisy Anchor
+  const [sx, sy] = m2px(sockX, sockY);
+  const cfg = PRESETS[noisePreset];
+  const visOffPx = Math.max(8, cfg.rxy * 3.8);
+  const nx = sx + Math.cos(noiseAngle) * visOffPx;
+  const ny = sy + Math.sin(noiseAngle) * visOffPx;
+
+  // Draw true socket block (40x40 mm)
+  ctx.fillStyle = 'rgba(52,211,153,0.25)';
+  ctx.strokeStyle = '#34d399';
+  ctx.lineWidth = 2;
+  ctx.fillRect(sx - 11, sy - 11, 22, 22);
+  ctx.strokeRect(sx - 11, sy - 11, 22, 22);
+  ctx.fillStyle = '#0b1017';
+  ctx.beginPath(); ctx.arc(sx, sy, 4, 0, Math.PI * 2); ctx.fill();
+
+  // Draw noisy anchor target
+  ctx.strokeStyle = '#f87171';
+  ctx.lineWidth = 1.6;
+  ctx.setLineDash([3, 3]);
+  ctx.beginPath(); ctx.arc(sx, sy, visOffPx, 0, Math.PI * 2); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = '#f87171';
+  ctx.beginPath(); ctx.arc(nx, ny, 4.5, 0, Math.PI * 2); ctx.fill();
+
+  // Trajectory animation
+  let eeX = sx, eeY = sy, phaseTxt = '';
+  if (sceneMode === 'now') {
+    ctx.strokeStyle = 'rgba(251,191,36,0.55)';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(nx, ny); ctx.stroke();
+    ctx.strokeStyle = '#34d399';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(nx, ny); ctx.lineTo(sx, sy); ctx.stroke();
+
+    const u = (animT % 1.0);
+    if (u < 0.55) {
+      const f = u / 0.55;
+      const b = f * f * (3 - 2 * f);
+      eeX = hx + (nx - hx) * b;
+      eeY = hy + (ny - hy) * b;
+      phaseTxt = 't=0..189: Fly from Common Home → mouth_noisy hover';
+    } else if (u < 0.80) {
+      const f = (u - 0.55) / 0.25;
+      const b = f * f * (3 - 2 * f);
+      eeX = nx + (sx - nx) * b;
+      eeY = ny + (sy - ny) * b;
+      phaseTxt = 't=190..234: 45-step 3D wrist visual alignment (RGB only)';
+    } else {
+      eeX = sx; eeY = sy;
+      phaseTxt = 't=235..399: Compliant spiral insertion & seat (25 mm depth)';
+    }
+  } else {
+    const u = (animT % 1.0);
+    const f = Math.min(1, u / 0.65);
+    eeX = nx + (sx - nx) * f;
+    eeY = ny + (sy - ny) * f;
+    phaseTxt = 'Before: Spawns 4.7 cm above local socket (10×10 cm box) · 6-DOF wrench';
+  }
+
+  // Animated EE peg indicator
+  ctx.fillStyle = '#fde047';
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(eeX, eeY, 6.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+  // Top-left live phase readout
+  ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(15,20,28,0.85)';
+  ctx.fillRect(10, 8, W - 20, 22);
+  ctx.fillStyle = '#e2e8f0';
+  ctx.font = '600 11.5px monospace';
+  const distMm = Math.hypot(sockX - 0.30, sockY) * 1000;
+  ctx.fillText(`Socket=(${sockX.toFixed(2)}, ${sockY>=0?'+':''}${sockY.toFixed(2)})m | Home→Socket=${distMm.toFixed(0)}mm | ${phaseTxt}`, 16, 23);
+}
+
+function drawNoise() {
+  const ctx = nctx;
+  const W = noiseCanvas.width, H = noiseCanvas.height;
+  ctx.clearRect(0, 0, W, H);
+  const cfg = PRESETS[noisePreset];
+
+  // Left half: True-to-scale top-down zoom of 40x40mm socket block (scale = 5.4 px/mm)
+  const cx = 165, cy = 168, sc = 5.4;
+
+  const blk = 40 * sc;
+  ctx.fillStyle = '#2b3544';
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 1.5;
+  ctx.fillRect(cx - blk/2, cy - blk/2, blk, blk);
+  ctx.strokeRect(cx - blk/2, cy - blk/2, blk, blk);
+
+  // Chamfer ring (radius 4 + 1.8 = 5.8 mm)
+  ctx.fillStyle = '#475569';
+  ctx.beginPath(); ctx.arc(cx, cy, 5.8 * sc, 0, Math.PI * 2); ctx.fill();
+
+  // 8 mm hex hole (radius 4.0 mm)
+  ctx.fillStyle = '#090d13';
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const a = (i * Math.PI) / 3;
+    const x = cx + Math.cos(a) * 4.0 * sc;
+    const y = cy + Math.sin(a) * 4.0 * sc;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+
+  // Noise radius disk
+  const nr = cfg.rxy * sc;
+  ctx.fillStyle = cfg.color + '22';
+  ctx.strokeStyle = cfg.color;
+  ctx.lineWidth = 2;
+  ctx.setLineDash([5, 4]);
+  ctx.beginPath(); ctx.arc(cx, cy, nr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Sampled noisy peg position (8 mm peg = radius 4.0 mm)
+  const px = cx + Math.cos(noiseAngle) * nr;
+  const py = cy + Math.sin(noiseAngle) * nr;
+  ctx.fillStyle = 'rgba(253,224,71,0.55)';
+  ctx.strokeStyle = '#fde047';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(px, py, 4.0 * sc, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+  // Visual servoing arrow from noisy peg center -> true hole center
+  ctx.strokeStyle = '#34d399';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(cx, cy); ctx.stroke();
+
+  // Labels left half
+  ctx.fillStyle = '#e2e8f0';
+  ctx.font = '700 12px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('Top-Down True Scale (XY)', cx, 22);
+  ctx.font = '11px monospace';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText('40×40mm block · 8mm hole · 1.8mm chamfer', cx, H - 14);
+
+  // Right half: Side-View Z Profile (z_mouth = 0, hover +16mm ± z_noise, seated -25mm)
+  const rx = 430, z0 = 165, zsc = 4.0;
+  ctx.strokeStyle = '#2a3648';
+  ctx.beginPath(); ctx.moveTo(325, 25); ctx.lineTo(325, H - 20); ctx.stroke();
+
+  ctx.fillStyle = '#e2e8f0';
+  ctx.font = '700 12px sans-serif';
+  ctx.fillText('Side Profile (Z & 45-Step Align)', rx, 22);
+
+  // Socket cross section
+  ctx.fillStyle = '#2b3544';
+  ctx.fillRect(rx - 70, z0, 54, 110);
+  ctx.fillRect(rx + 16, z0, 54, 110);
+  ctx.fillStyle = '#090d13';
+  ctx.fillRect(rx - 16, z0, 32, 102);
+
+  // Mouth line z=0
+  ctx.strokeStyle = '#64748b';
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath(); ctx.moveTo(rx - 85, z0); ctx.lineTo(rx + 85, z0); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '10.5px monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText('z_mouth (0)', rx + 24, z0 - 4);
+
+  // Hover band +16mm +- z
+  const zHov = z0 - 16 * zsc;
+  const zBand = cfg.z * zsc;
+  ctx.fillStyle = cfg.color + '28';
+  ctx.fillRect(rx - 70, zHov - zBand, 140, 2 * zBand);
+  ctx.strokeStyle = cfg.color;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(rx - 70, zHov - zBand); ctx.lineTo(rx + 70, zHov - zBand); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(rx - 70, zHov + zBand); ctx.lineTo(rx + 70, zHov + zBand); ctx.stroke();
+
+  // Sampled peg tip at t=190
+  const pegSideX = rx + Math.cos(noiseAngle) * cfg.rxy * zsc;
+  const pegSideZ = zHov - noiseSignZ * cfg.z * zsc;
+  ctx.fillStyle = '#fde047';
+  ctx.fillRect(pegSideX - 14, pegSideZ - 38, 28, 38);
+  ctx.strokeStyle = '#0f172a';
+  ctx.strokeRect(pegSideX - 14, pegSideZ - 38, 28, 38);
+
+  // Smooth alignment curve t=190->234 -> seated -25mm
+  const zPre = z0 - 14 * zsc;
+  const zSeat = z0 + 25 * zsc;
+  ctx.strokeStyle = '#34d399';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(pegSideX, pegSideZ);
+  ctx.quadraticCurveTo((pegSideX + rx) / 2, zPre, rx, zPre);
+  ctx.lineTo(rx, zSeat);
+  ctx.stroke();
+
+  ctx.fillStyle = cfg.color;
+  ctx.font = '10.5px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(`hover +16mm (±${cfg.z}mm)`, rx, 39);
+  ctx.fillStyle = '#34d399';
+  ctx.fillText('seated -25mm', rx, zSeat + 14);
+}
+
+function tick() {
+  if (animRunning) animT += 0.0045;
+  drawScene();
+  requestAnimationFrame(tick);
+}
+
+drawNoise();
+tick();
+</script>
+</body>
+</html>
