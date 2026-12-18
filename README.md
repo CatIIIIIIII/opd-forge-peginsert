@@ -25,6 +25,9 @@ opd-forge-peginsert/
         ├── check_env.sh               # 运行环境与补丁一致性自检
         ├── run_python.sh / bootstrap.py # Isaac Sim 5.1.0 启动包装（优先锁定虚拟环境 PyTorch）
         ├── download_teacher.py        # 从 ModelScope 下载公开 18 层教师模型与分词器
+        ├── pure_vision_common.py      # 最新全桌面 40×84 cm + Common Home 纯视觉环境、3D 粗锚点、8D 状态与 Live-EE 编解码
+        ├── collect_pure_vision_demos.py # 最新纯视觉数据采集流水线（prepare 网格划分 / collect 专家轨迹采集 / fit-stats 归一化统计）
+        ├── eval_pure_vision_pi0.py    # 最新 ModelScope 原生 PI0Pytorch 纯视觉权重闭环评估（默认 2.5 mm + Z ±1.0 mm）
         ├── policy_runtime.py          # 教师/对称学生/非对称学生统一加载与前向推理接口
         ├── eval_forge_peginsert.py    # 闭环评估与在线流状态采样入口（含 reset_renders=24）
         ├── prune_forge.py             # 对称配对层剪枝与非对称 VLM/动作专家剪枝导出
@@ -46,12 +49,12 @@ opd-forge-peginsert/
 - **工作空间与场景变化**（交互演示见 [`scene_changes.html`](scene_changes.html)）：从 Before 的 `10 × 10 cm`（距孔 4.7 cm 起始）扩展至 Now 的全桌面 **`0.40 × 0.84 m`（33.6× 面积）**（`x ∈ [0.28, 0.68] m`，`y ∈ [-0.42, +0.42] m`）+ 固定 **Common Home 公共起始位**（不泄露目标位置），`768 / 64 / 64` 空间网格单元严格隔离划分。
 - **模态与相机**：**纯视觉、零力/力矩（`force_inputs = false`）**；沿用 `left_gap` 前视 + `wrist` 腕部双 `224 × 224` RGB 相机（无顶部/高清相机）。
 - **防泄露 3D 粗锚点与闭环成功率**：仅向状态输入加噪粗锚点 `mouth_noisy = mouth + noise_3d`（训练 `15%` clean + `85%` `XY R ≤ 6 mm, Z ±3 mm`）；闭环评测采用 **`2.5 mm XY + Z ±1.0 mm`**（为 Before `σ = 1.0 mm` 的 2×），纯视觉闭环成功率 **`93.8%` (`60/64`)**（无噪参考 `96.9%`，`62/64`）。
-- **接口与控制**：`8D` 状态 `[p_ee - mouth_noisy (3), hemisphere-aligned q_ee (4), progress min(t/340, 1.0) (1)]`；`7D` Live-EE 查询锚定动作块（`H = 50`，`exec_steps = 5`，`denoise_steps = 5`，`(50, 7)` 分步长各向同性 XY 标准化）；`400` 控制步（15 Hz），固定阻抗增益 `(720, 700, 55)`；文本指令 `"insert the peg into the hole"`。
+- **接口与控制**：`8D` 状态 `[p_ee - mouth_noisy (3), hemisphere-aligned q_ee (4), progress min(t/340, 1.0) (1)]`；`7D` Live-EE 查询锚定动作块（`H = 50`，`exec_steps = 5`，`denoise_steps = 5`，`(50, 7)` 分步长各向同性 XY 标准化）；`400` 控制步（15 Hz），固定阻抗增益 `(720, 700, 55)`；文本指令 `"insert peg into socket"`。
 
 ## 公开教师模型
 
 - **ModelScope 公开仓库**：`nwang227/forcevla-forge-peginsert-teacher`（已更新为上述 **Now 纯视觉全空间 3D 粗锚点 18 层原生 `PI0Pytorch` 合并权重**：`model.safetensors`、`config.json`、`norm_stats.json`，不含训练超参数）。
-- 可直接使用 `env/scripts/download_teacher.py` 一键下载并校验完整性。
+- 可直接使用 `env/scripts/download_teacher.py` 下载，并用 `env/scripts/eval_pure_vision_pi0.py` 一键复现 `2.5 mm XY + Z ±1.0 mm` 闭环成功率；完整数据采集流程见 `env/scripts/collect_pure_vision_demos.py`。
 
 ## 符号说明
 

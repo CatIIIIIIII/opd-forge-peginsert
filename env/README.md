@@ -114,7 +114,47 @@ bash scripts/check_env.sh
 
 ---
 
-## 运行闭环教师评估
+## 最新纯视觉全空间（Now）数据采集与闭环评估
+
+以下脚本直接对应 `../environment.md` 中的最新设定（全桌面 `0.40 × 0.84 m` + Common Home + 零力觉 + `2.5 mm XY + Z ±1.0 mm` 粗锚点），并直接兼容 ModelScope 公开合并权重：
+
+### A. 生成空间隔离网格并采集专家演示（Common Home + 45 步腕部对准）
+
+```bash
+# 1. 生成 768 train / 64 val / 64 test 空间不重叠网格用例（CPU）
+"$VENV_PYTHON" scripts/collect_pure_vision_demos.py prepare \
+  --out ./pure_vision_data/cases.json
+
+# 2. 在 Isaac Sim 中并行采集双目 224×224 RGB 与专家轨迹
+bash scripts/run_python.sh scripts/collect_pure_vision_demos.py collect \
+  --case-file ./pure_vision_data/cases.json \
+  --episodes-dir ./pure_vision_data/episodes \
+  --num-envs 16 \
+  --out-json ./pure_vision_data/collect_summary.json
+
+# 3. 拟合 8D 状态与 (50, 7) 分步长各向同性 XY 标准化统计量（CPU）
+"$VENV_PYTHON" scripts/collect_pure_vision_demos.py fit-stats \
+  --case-file ./pure_vision_data/cases.json \
+  --episodes-dir ./pure_vision_data/episodes \
+  --out-dir ./pure_vision_data
+```
+
+### B. 一键闭环评估 ModelScope 最新纯视觉 `PI0Pytorch` 权重
+
+```bash
+bash scripts/run_python.sh scripts/eval_pure_vision_pi0.py \
+  --checkpoint "$TEACHER_CKPT_DIR" \
+  --num-envs 16 \
+  --noise-xy-mm 2.5 --noise-z-mm 1.0 \
+  --exec-steps 5 --denoise-steps 5 \
+  --out-json ./eval_out/pure_vision_2p5mm.json
+```
+
+*(不传 `--case-file` 时自动按默认随机种子生成 64 个空间隔离测试格；传 `--noise-xy-mm 0 --noise-z-mm 0` 可评测无噪参考上限。)*
+
+---
+
+## 运行闭环教师评估（历史 ForceVLA 力觉接口）
 
 所有涉及 Isaac Sim 的脚本均需通过 `scripts/run_python.sh` 启动（该脚本先加载 `$ISAAC_PATH/setup_python_env.sh` 并调用 `scripts/bootstrap.py`，确保在 Kit 加载自带库前优先锁定虚拟环境的 `torch==2.7.1+cu126`）：
 

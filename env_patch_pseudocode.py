@@ -37,7 +37,7 @@ ACTION_HORIZON = 50
 EXEC_STEPS = 5
 DENOISE_STEPS = 5
 FIXED_OSC_GAINS = (720.0, 700.0, 55.0)  # (xy, z, rot)
-TASK_PROMPT = "insert the peg into the hole"
+TASK_PROMPT = "insert peg into socket"
 
 # Per-horizon-step normalization floors
 STATE_STD_FLOOR = 1e-2

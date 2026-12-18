@@ -33,7 +33,7 @@
   - 机械臂：`franka_mimic.usd`
   - 手持插销：`factory_peg_8mm.usd`（8 mm 圆柱销，高度 50 mm）
   - 固定底座：`factory_hole_8mm.usd`（8 mm 孔底座，孔口带约 1.8 mm 倒角）
-- **文本指令**：`"insert the peg into the hole"`
+- **文本指令**：`"insert peg into socket"`
 - **全桌面工作空间与空间不重叠划分**：
   - 底座随机范围覆盖完整桌面合法区域 **`0.40 × 0.84 m`**（`x ∈ [0.28, 0.68] m`，`y ∈ [-0.42, +0.42] m`），训练 / 验证 / 测试按空间网格单元严格隔离（disjoint spatial cells，`768 / 64 / 64`）。
 - **公共起始位（Common Home Reset）**：
@@ -107,7 +107,7 @@
 | 动作编码与归一化 | 全局标量 Z-Score | **Live-EE 查询锚定 + `(50, 7)` 分步长各向同性 XY 标准化** |
 | 回合长度 / 增益 | 200 步 | **400 步 / 固定增益 `(720, 700, 55)` + 45 步腕部对准窗口** |
 | 动作块 / 去噪步 | `horizon=50, exec=5, denoise=5` | `horizon=50, exec=5, denoise=5` |
-| 文本指令 | `"insert peg into socket"` | `"insert the peg into the hole"` |
+| 文本指令 | `"insert peg into socket"` | `"insert peg into socket"` |
 
 ### 4.1 闭环参考成功率（64 空间隔离测试格，纯视觉零力觉）
 
@@ -116,4 +116,6 @@
 | **`2.5 mm XY + Z ±1.0 mm`** | **~2.0×** | **`93.8%`** (`60/64`) | **标准噪声评测**，跨倒角误差下保持高成功率 |
 | `Clean` (`0.0 mm, 0.0 mm`) | 0× | **`96.9%`** (`62/64`) | 无噪锚点参考上限 |
 
-> **公开模型权重**：ModelScope 仓库 `nwang227/forcevla-forge-peginsert-teacher` 已更新为上述 **Now 纯视觉全空间 3D 粗锚点 `PI0Pytorch` 合并权重**（`model.safetensors`、`config.json`、`norm_stats.json`），可通过 `env/scripts/download_teacher.py` 下载。
+> **可执行脚本与公开权重**：
+> - 最新纯视觉环境与专家轨迹采集：`env/scripts/collect_pure_vision_demos.py`（`prepare` / `collect` / `fit-stats`）与共享模块 `env/scripts/pure_vision_common.py`。
+> - ModelScope 公开仓库 `nwang227/forcevla-forge-peginsert-teacher` 已更新为上述 **Now 纯视觉全空间 3D 粗锚点 `PI0Pytorch` 合并权重**（`model.safetensors`、`config.json`、`norm_stats.json`），可通过 `env/scripts/download_teacher.py` 下载，并用 `env/scripts/eval_pure_vision_pi0.py` 一键跑闭环评测。
