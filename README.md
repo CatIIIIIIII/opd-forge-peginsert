@@ -11,6 +11,7 @@ opd-forge-peginsert/
 ├── environment.md                     # 最新纯视觉全空间 3D 粗锚点仿真环境规格与 Before → Now 对照表
 ├── env_patch_pseudocode.py            # 在 IsaacLab v2.3.2 上复现双 224×224 相机、3D 粗锚点、8D 状态与 Live-EE 动作的参考代码
 ├── opd_pseudocode.txt                 # OPD 算法伪代码纯文本参考
+├── opd_kv_counterfactual_guide.md     # 1/3 剪枝（18L→12L）纯 OPD 进阶复现指南：VLM Prefix K/V 蒸馏 + 成对反事实状态一致性（公式、伪代码、超参与消融）
 └── env/                               # 完整运行环境与训练/剪枝/评测代码（详见 env/README.md）
     ├── README.md                      # 中文安装、复现、剪枝、蒸馏与主实验脚本使用指南
     ├── Dockerfile.example             # 容器构建模板
@@ -55,6 +56,14 @@ opd-forge-peginsert/
 
 - **ModelScope 公开仓库**：`nwang227/forcevla-forge-peginsert-teacher`（已更新为上述 **Now 纯视觉全空间 3D 粗锚点 18 层原生 `PI0Pytorch` 合并权重**：`model.safetensors`、`config.json`、`norm_stats.json`，不含训练超参数）。
 - 可直接使用 `env/scripts/download_teacher.py` 下载，并用 `env/scripts/eval_pure_vision_pi0.py` 一键复现 `2.5 mm XY + Z ±1.0 mm` 闭环成功率；完整数据采集流程见 `env/scripts/collect_pure_vision_demos.py`。
+
+## 1/3 剪枝（18L → 12L）纯 OPD 进阶方法与复现指南
+
+在最新纯视觉全空间 3D 粗锚点设定下，仅用流速度 MSE 做 12L 纯 OPD 会受限于 **VLM 视觉梯度衰减** 与 **状态噪声捷径（+5 mm 偏移泄漏达教师 6–7 倍）**。完整方法定义、伪代码、超参、自检标准与消融见 [**`opd_kv_counterfactual_guide.md`**](opd_kv_counterfactual_guide.md)：
+
+1. **逐层 VLM Prefix K/V 特征蒸馏（修视觉）**：冻结 18L 教师仅跑一次 Prefix 前向，对保留层 Post-RoPE 前缀 K/V 施加按层能量归一化的相对 MSE（`kv_weight = 0.5`），消除后期视觉退化与坍缩。
+2. **成对反事实状态噪声一致性（掐状态捷径）**：同图复用学生 VLM Prefix K/V，并行对注入 `±6 mm XY / ±3 mm Z` 锚点扰动的状态跑 51-token Action Expert，显式对齐动作变化量 $\Delta v_S \approx \Delta v_T$（`cf_vel_weight = 0.5`, `cf_diff_weight = 20.0`），将状态泄漏从 `-0.07 mm` 压至 **`-0.00 / -0.01 mm`**。
+3. **两阶段实测结果（留出 `TEST64`，零 SFT / 零 Reward）**：`clean` **`92.2% (59/64, 0.40 mm)`** · `±2.5 mm` **`89.1% (57/64, 0.43 mm)`** · `±5.0 mm` **`59.4% (38/64, 0.49 mm, 64/64 <5 mm)`** · `blind` **`0.0%`**。
 
 ## 符号说明
 
